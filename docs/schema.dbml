@@ -1,0 +1,593 @@
+// London Student Living - paste into https://dbdiagram.io
+
+// ---------- ENUMS ----------
+Enum unit_status {
+  available
+  reserved
+  occupied
+  being_prepared
+  maintenance
+  unavailable
+}
+Enum application_status {
+  draft
+  submitted
+  incomplete
+  under_review
+  accepted
+  rejected
+  wait_listed
+  withdrawn
+}
+Enum booking_status {
+  offered
+  confirmed
+  declined
+  expired
+  cancelled
+  completed
+}
+Enum agreement_status {
+  draft
+  sent
+  accepted
+  active
+  completed
+  cancelled
+}
+Enum check_status {
+  pending
+  more_info
+  accepted
+  rejected
+}
+Enum guarantor_policy {
+  mandatory
+  optional
+  not_required
+}
+Enum period_unit {
+  week
+  month
+}
+Enum urgency_level {
+  low
+  medium
+  high
+  emergency
+}
+Enum request_status {
+  new
+  to_assess
+  scheduled
+  in_progress
+  waiting
+  resolved
+  closed
+  rejected
+}
+
+// ---------- USERS ----------
+Table role {
+  id int [pk, increment]
+  name varchar [unique, not null, note: 'student, accommodation_officer, residence_manager, finance, reception, maintenance, manager']
+}
+
+Table app_user {
+  id int [pk, increment]
+  role_id int [not null, ref: > role.id]
+  first_name varchar [not null]
+  last_name varchar [not null]
+  email varchar [unique, not null]
+  password_hash varchar [not null]
+  phone varchar
+  is_active boolean [default: true]
+}
+
+Table university {
+  id int [pk, increment]
+  name varchar [not null]
+  address varchar
+  website varchar
+}
+
+Table academic_period {
+  id int [pk, increment]
+  name varchar [not null]
+  start_date date [not null]
+  end_date date [not null]
+}
+
+Table student {
+  id int [pk, increment]
+  user_id int [unique, not null, ref: - app_user.id]
+  university_id int [ref: > university.id]
+  academic_period_id int [ref: > academic_period.id]
+  current_address varchar
+  student_number varchar
+  course varchar
+  study_level varchar
+  course_start_date date
+  intended_arrival_date date
+  emergency_name varchar
+  emergency_phone varchar
+  emergency_relation varchar
+}
+
+Table guarantor {
+  id int [pk, increment]
+  student_id int [not null, ref: > student.id]
+  full_name varchar [not null]
+  relationship varchar
+  address varchar
+  email varchar
+  phone varchar
+}
+
+Table document {
+  id int [pk, increment]
+  student_id int [not null, ref: > student.id]
+  application_id int [ref: > application.id]
+  guarantor_id int [ref: > guarantor.id]
+  doc_type varchar [not null, note: 'enrolment proof, admission letter, ID...']
+  file_path varchar [not null]
+  status check_status [default: 'pending']
+  uploaded_at timestamp
+}
+
+// ---------- PROPERTY ----------
+Table residence {
+  id int [pk, increment]
+  code varchar [unique, not null]
+  name varchar [not null]
+  address varchar [not null]
+  borough varchar [not null]
+  postcode varchar [not null]
+  latitude decimal
+  longitude decimal
+  phone varchar
+  email varchar
+  manager_id int [ref: > app_user.id]
+  is_active boolean [default: true]
+}
+
+Table building {
+  id int [pk, increment]
+  residence_id int [not null, ref: > residence.id]
+  name varchar [not null]
+}
+
+Table floor {
+  id int [pk, increment]
+  building_id int [not null, ref: > building.id]
+  floor_number int [not null]
+  indexes {
+    (building_id, floor_number) [unique]
+  }
+}
+
+Table flat {
+  id int [pk, increment]
+  floor_id int [not null, ref: > floor.id]
+  flat_number varchar [not null]
+}
+
+Table accommodation_type {
+  id int [pk, increment]
+  name varchar [not null, note: 'single, en-suite, studio, room in shared flat']
+  capacity int [not null]
+  indicative_area decimal
+  private_bathroom boolean
+  furniture text
+  is_accessible boolean
+  included_services text
+  guarantor_rule guarantor_policy [default: 'optional']
+}
+
+Table accommodation {
+  id int [pk, increment]
+  code varchar [unique, not null]
+  floor_id int [not null, ref: > floor.id]
+  flat_id int [ref: > flat.id, note: 'only for rooms inside a flat']
+  type_id int [not null, ref: > accommodation_type.id]
+  room_number varchar [not null]
+  capacity int [not null]
+  area decimal
+  private_bathroom boolean
+  furniture text
+  is_accessible boolean
+  description text
+  reference_weekly_rate decimal
+  available_from date
+  status unit_status [default: 'available']
+}
+
+Table accommodation_photo {
+  id int [pk, increment]
+  accommodation_id int [not null, ref: > accommodation.id]
+  file_path varchar [not null]
+}
+
+Table facility {
+  id int [pk, increment]
+  name varchar [unique, not null]
+}
+
+Table accommodation_facility {
+  accommodation_id int [ref: > accommodation.id]
+  facility_id int [ref: > facility.id]
+  indexes {
+    (accommodation_id, facility_id) [pk]
+  }
+}
+
+Table shared_facility {
+  id int [pk, increment]
+  residence_id int [not null, ref: > residence.id]
+  facility_id int [not null, ref: > facility.id]
+  name varchar [not null]
+  is_bookable boolean [default: false]
+}
+
+Table facility_booking {
+  id int [pk, increment]
+  shared_facility_id int [not null, ref: > shared_facility.id]
+  student_id int [not null, ref: > student.id]
+  starts_at timestamp [not null]
+  ends_at timestamp [not null]
+  is_cancelled boolean [default: false]
+}
+
+Table rate {
+  id int [pk, increment]
+  residence_id int [not null, ref: > residence.id]
+  type_id int [not null, ref: > accommodation_type.id]
+  academic_period_id int [ref: > academic_period.id]
+  unit period_unit [not null]
+  amount decimal [not null]
+  deposit_amount decimal
+  valid_from date [not null]
+  valid_to date [not null]
+  bills_included boolean
+  included_bills varchar
+  discount_percent decimal
+  conditions text
+}
+
+Table unavailability {
+  id int [pk, increment]
+  accommodation_id int [not null, ref: > accommodation.id]
+  request_id int [ref: > maintenance_request.id]
+  start_date date [not null]
+  end_date date
+  reason varchar
+}
+
+Table status_history {
+  id int [pk, increment]
+  accommodation_id int [not null, ref: > accommodation.id]
+  status unit_status [not null]
+  changed_by int [ref: > app_user.id]
+  changed_at timestamp [not null]
+}
+
+// ---------- APPLICATIONS & BOOKINGS ----------
+Table application {
+  id int [pk, increment]
+  student_id int [not null, ref: > student.id]
+  academic_period_id int [ref: > academic_period.id]
+  arrival_date date [not null]
+  end_date date [not null]
+  max_budget decimal
+  preferences text
+  channel varchar [note: 'online, reception, email']
+  status application_status [default: 'draft']
+  officer_notes text
+  decided_by int [ref: > app_user.id]
+  decided_at timestamp
+  decision_reason text
+  submitted_at timestamp
+}
+
+Table application_choice {
+  id int [pk, increment]
+  application_id int [not null, ref: > application.id]
+  choice_rank int [not null]
+  type_id int [not null, ref: > accommodation_type.id]
+  residence_id int [ref: > residence.id]
+  borough varchar
+  indexes {
+    (application_id, choice_rank) [unique]
+  }
+}
+
+Table application_guarantor {
+  application_id int [ref: > application.id]
+  guarantor_id int [ref: > guarantor.id]
+  status check_status [default: 'pending']
+  reviewed_by int [ref: > app_user.id]
+  reviewed_at timestamp
+  note text
+  indexes {
+    (application_id, guarantor_id) [pk]
+  }
+}
+
+Table booking {
+  id int [pk, increment]
+  application_id int [ref: > application.id]
+  student_id int [not null, ref: > student.id]
+  accommodation_id int [not null, ref: > accommodation.id]
+  start_date date [not null]
+  end_date date [not null]
+  status booking_status [default: 'offered', note: 'offered = the offer / temporary reservation']
+  offer_expires_at timestamp
+  confirmed_at timestamp
+  closed_at timestamp [note: 'occupancy file closed']
+}
+
+// ---------- AGREEMENTS & INSPECTIONS ----------
+Table agreement {
+  id int [pk, increment]
+  booking_id int [not null, ref: > booking.id]
+  version int [not null, default: 1, note: 'amendment = new row']
+  status agreement_status [default: 'draft']
+  rent_amount decimal [not null]
+  billing_unit period_unit [not null]
+  deposit_amount decimal
+  included_services text
+  residence_rules text
+  sent_at timestamp
+  accepted_at timestamp
+  indexes {
+    (booking_id, version) [unique]
+  }
+}
+
+Table agreement_occupant {
+  agreement_id int [ref: > agreement.id]
+  student_id int [ref: > student.id]
+  indexes {
+    (agreement_id, student_id) [pk]
+  }
+}
+
+Table right_to_rent_check {
+  id int [pk, increment]
+  agreement_id int [not null, ref: > agreement.id]
+  student_id int [not null, ref: > student.id]
+  checked_by int [ref: > app_user.id]
+  check_date date [not null]
+  method varchar
+  result varchar
+  evidence_id int [ref: > document.id]
+}
+
+Table inspection {
+  id int [pk, increment]
+  booking_id int [not null, ref: > booking.id]
+  kind varchar [not null, note: 'check_in or check_out']
+  staff_id int [ref: > app_user.id]
+  inspected_at timestamp
+  keys_count int
+  access_card_ref varchar
+  instructions text
+  comments text
+  indexes {
+    (booking_id, kind) [unique]
+  }
+}
+
+Table inspection_item {
+  id int [pk, increment]
+  inspection_id int [not null, ref: > inspection.id]
+  item_name varchar [not null]
+  item_condition varchar [not null, note: 'good, worn, damaged, missing']
+  comment text
+  photo_path varchar
+}
+
+// ---------- FINANCE ----------
+Table invoice {
+  id int [pk, increment, note: 'one row per payment due (schedule line)']
+  agreement_id int [not null, ref: > agreement.id]
+  invoice_number varchar [unique, note: 'filled when issued']
+  period_start date [not null]
+  period_end date [not null]
+  due_date date [not null]
+  issued_at timestamp
+  is_cancelled boolean [default: false]
+}
+
+Table invoice_line {
+  id int [pk, increment]
+  invoice_id int [not null, ref: > invoice.id]
+  label varchar [not null]
+  amount decimal [not null, note: '0 = included']
+}
+
+Table payment {
+  id int [pk, increment]
+  student_id int [not null, ref: > student.id]
+  recorded_by int [not null, ref: > app_user.id]
+  paid_on date [not null]
+  amount decimal [not null]
+  method varchar [not null]
+  reference varchar
+  receipt_number varchar [unique, not null]
+  cancelled_at timestamp [note: 'never delete a payment']
+  cancel_reason varchar
+}
+
+Table payment_allocation {
+  payment_id int [ref: > payment.id]
+  invoice_id int [ref: > invoice.id]
+  amount decimal [not null]
+  indexes {
+    (payment_id, invoice_id) [pk]
+  }
+}
+
+Table deposit {
+  id int [pk, increment]
+  booking_id int [unique, not null, ref: - booking.id]
+  amount_required decimal [not null]
+  amount_received decimal
+  received_on date
+  amount_refunded decimal
+  refunded_on date
+}
+
+Table deposit_deduction {
+  id int [pk, increment]
+  deposit_id int [not null, ref: > deposit.id]
+  reason varchar [not null, note: 'damage or arrears']
+  amount decimal [not null]
+  inspection_item_id int [ref: > inspection_item.id]
+  invoice_id int [ref: > invoice.id]
+}
+
+// ---------- MAINTENANCE & COMPLAINTS ----------
+Table incident_category {
+  id int [pk, increment]
+  name varchar [not null]
+  target_hours int [not null, note: 'used to flag overdue requests']
+}
+
+Table maintenance_request {
+  id int [pk, increment]
+  request_number varchar [unique, not null]
+  student_id int [not null, ref: > student.id]
+  residence_id int [not null, ref: > residence.id]
+  accommodation_id int [ref: > accommodation.id]
+  shared_facility_id int [ref: > shared_facility.id]
+  category_id int [not null, ref: > incident_category.id]
+  description text [not null]
+  urgency urgency_level [not null]
+  photo_path varchar
+  status request_status [default: 'new']
+  created_at timestamp [not null]
+  resolved_at timestamp
+  student_confirmed boolean
+  feedback text
+  rating int
+}
+
+Table work_order {
+  id int [pk, increment]
+  request_id int [not null, ref: > maintenance_request.id]
+  technician_id int [ref: > app_user.id]
+  external_provider varchar
+  scheduled_at timestamp
+  diagnosis text
+  work_done text
+  duration_minutes int
+  observations text
+}
+
+Table complaint_type {
+  id int [pk, increment]
+  name varchar [not null]
+}
+
+Table complaint {
+  id int [pk, increment]
+  student_id int [not null, ref: > student.id]
+  residence_id int [not null, ref: > residence.id]
+  type_id int [not null, ref: > complaint_type.id]
+  description text [not null]
+  status request_status [default: 'new']
+  handled_by int [ref: > app_user.id]
+  response text
+  rating int
+  created_at timestamp [not null]
+  resolved_at timestamp
+}
+
+// ---------- SYSTEM ----------
+Table message {
+  id int [pk, increment]
+  sender_id int [ref: > app_user.id, note: 'null = system notification']
+  recipient_id int [not null, ref: > app_user.id]
+  subject varchar
+  body text [not null]
+  sent_at timestamp [not null]
+  read_at timestamp
+}
+
+Table favourite {
+  user_id int [ref: > app_user.id]
+  feature_key varchar
+  position int
+  indexes {
+    (user_id, feature_key) [pk]
+  }
+}
+
+Table audit_log {
+  id int [pk, increment]
+  user_id int [ref: > app_user.id]
+  action varchar [not null]
+  entity varchar [not null]
+  entity_id int
+  details json
+  created_at timestamp [not null]
+}
+
+// ---------- GROUPS ----------
+TableGroup users {
+  role
+  app_user
+  student
+  university
+  academic_period
+  guarantor
+  document
+}
+TableGroup property {
+  residence
+  building
+  floor
+  flat
+  accommodation_type
+  accommodation
+  accommodation_photo
+  facility
+  accommodation_facility
+  shared_facility
+  facility_booking
+  rate
+  unavailability
+  status_history
+}
+TableGroup booking_flow {
+  application
+  application_choice
+  application_guarantor
+  booking
+  agreement
+  agreement_occupant
+  right_to_rent_check
+  inspection
+  inspection_item
+}
+TableGroup finance {
+  invoice
+  invoice_line
+  payment
+  payment_allocation
+  deposit
+  deposit_deduction
+}
+TableGroup support {
+  incident_category
+  maintenance_request
+  work_order
+  complaint_type
+  complaint
+}
+TableGroup system {
+  message
+  favourite
+  audit_log
+}
