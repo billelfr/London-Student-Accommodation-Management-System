@@ -185,18 +185,12 @@ class Message(models.Model):
 
 
 class Favourite(models.Model):
+    pk = models.CompositePrimaryKey("user", "feature_key")
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="favourites"
     )
     feature_key = models.CharField(max_length=100)
     position = models.PositiveIntegerField()
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=("user", "feature_key"), name="unique_favourite_per_user"
-            )
-        ]
 
     def __str__(self):
         return f"{self.user}: {self.feature_key}"
