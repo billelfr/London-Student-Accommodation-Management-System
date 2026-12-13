@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Booking #{{ booking.pk }} — {{ booking.get_status_display }}</h1>
+  <p><a href="{% url 'bookings:my_bookings' %}">Back to my bookings</a></p>
+
+  <dl>
+    <dt>Accommodation</dt>
+    <dd>{{ booking.accommodation }}</dd>
+    <dt>Type</dt>
+    <dd>{{ booking.accommodation.type }}</dd>
+    <dt>Dates</dt>
+    <dd>{{ booking.start_date }} to {{ booking.end_date }}</dd>
+    <dt>Status</dt>
+    <dd>{{ booking.get_status_display }}</dd>
+    {% if booking.offer_expires_at %}
+      <dt>Offer expires</dt>
+      <dd>{{ booking.offer_expires_at }}</dd>
+    {% endif %}
+    {% if booking.confirmed_at %}
+      <dt>Confirmed at</dt>
+      <dd>{{ booking.confirmed_at }}</dd>
+    {% endif %}
+    {% if booking.closed_at %}
+      <dt>Closed at</dt>
+      <dd>{{ booking.closed_at }}</dd>
+    {% endif %}
+  </dl>
+
+  {% if booking.status == "offered" %}
+    <form method="post" action="{% url 'bookings:offer_accept' booking.pk %}" style="display:inline">
+      {% csrf_token %}
+      <button type="submit">Accept offer</button>
+    </form>
+    <form method="post" action="{% url 'bookings:offer_decline' booking.pk %}" style="display:inline">
+      {% csrf_token %}
+      <button type="submit">Decline offer</button>
+    </form>
+  {% endif %}
+
+  {% if booking.status == "offered" or booking.status == "confirmed" %}
+    <form method="post" action="{% url 'bookings:booking_cancel' booking.pk %}" style="display:inline">
+      {% csrf_token %}
+      <button type="submit">Cancel booking</button>
+    </form>
+  {% endif %}
+{% endblock %}

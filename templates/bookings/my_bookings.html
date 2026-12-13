@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>My Offers &amp; Bookings</h1>
+
+  <form method="get">
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for value, label in statuses %}
+        <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>
+          {{ label }}
+        </option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+    <a href="{% url 'bookings:my_bookings' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+
+  {% if bookings %}
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Accommodation</th>
+          <th>Dates</th>
+          <th>Status</th>
+          <th>Offer Expires</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for booking in bookings %}
+          <tr>
+            <td>{{ booking.pk }}</td>
+            <td>{{ booking.accommodation }}</td>
+            <td>{{ booking.start_date }} to {{ booking.end_date }}</td>
+            <td>{{ booking.get_status_display }}</td>
+            <td>{{ booking.offer_expires_at|default:"-" }}</td>
+            <td><a href="{% url 'bookings:booking_detail' booking.pk %}">View</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No offers or bookings found.</p>
+  {% endif %}
+{% endblock %}

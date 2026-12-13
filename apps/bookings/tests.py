@@ -1,0 +1,143 @@
+from datetime import date, timedelta
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.accounts.models import Role
+from apps.properties.models import (
+    Accommodation,
+    AccommodationType,
+    Building,
+    Floor,
+    Residence,
+)
+from apps.students.services import create_application, register_student
+
+from .models import Booking, BookingStatus
+from .services import cancel, confirm, create_offer, decline
+
+
+User = get_user_model()
+
+
+class BookingServiceAndViewTests(TestCase):
+    def setUp(self):
+        self.student = register_student(
+            email="henry@example.com",
+            password="StrongPass123!",
+            first_name="Henry",
+            last_name="Clark",
+        )
+        self.other_student = register_student(
+            email="ivy@example.com",
+            password="StrongPass123!",
+            first_name="Ivy",
+            last_name="Young",
+        )
+        self.officer_role, _ = Role.objects.get_or_create(name="accommodation_officer")
+        self.officer = User.objects.create_user(
+            email="booking_officer@example.com",
+            password="StrongPass123!",
+            role=self.officer_role,
+        )
+        residence = Residence.objects.create(
+            code="RES1",
+            name="Camden House",
+            address="1 Camden Road",
+            borough="Camden",
+            postcode="NW1 1AA",
+        )
+        building = Building.objects.create(residence=residence, name="Block A")
+        floor = Floor.objects.create(building=building, floor_number=1)
+        room_type = AccommodationType.objects.create(name="Ensuite", capacity=1)
+        self.room = Accommodation.objects.create(
+            code="RES1-A-101",
+            floor=floor,
+            type=room_type,
+            room_number="101",
+            capacity=1,
+        )
+        self.application = create_application(
+            self.student,
+            arrival_date=date(2026, 9, 15),
+            end_date=date(2027, 6, 15),
+        )
+        self.other_application = create_application(
+            self.other_student,
+            arrival_date=date(2026, 10, 1),
+            end_date=date(2027, 5, 1),
+        )
+
+    def test_create_offer_and_confirm_and_prevent_overlap(self):
+        booking = create_offer(self.application, self.room, actor=self.officer)
+        self.assertEqual(booking.status, BookingStatus.OFFERED)
+
+        # Overlapping offer for the same room must fail via ExclusionConstraint
+        with self.assertRaises(ValidationError):
+            create_offer(self.other_application, self.room, actor=self.officer)
+
+        confirm(booking, actor=self.student.user)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, BookingStatus.CONFIRMED)
+        self.assertIsNotNone(booking.confirmed_at)
+
+    def test_expired_offer_cannot_be_confirmed(self):
+        booking = create_offer(self.application, self.room, actor=self.officer)
+        booking.offer_expires_at = timezone.now() - timedelta(hours=1)
+        booking.save(update_fields=["offer_expires_at"])
+
+        with self.assertRaises(ValidationError):
+            confirm(booking, actor=self.student.user)
+
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, BookingStatus.EXPIRED)
+
+    def test_decline_and_cancel_free_room(self):
+        booking = create_offer(self.application, self.room, actor=self.officer)
+        decline(booking, actor=self.student.user)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, BookingStatus.DECLINED)
+
+        new_offer = create_offer(self.other_application, self.room, actor=self.officer)
+        cancel(new_offer, actor=self.officer)
+        new_offer.refresh_from_db()
+        self.assertEqual(new_offer.status, BookingStatus.CANCELLED)
+
+    def test_booking_role_checks_and_student_accept_view(self):
+        booking = create_offer(self.application, self.room, actor=self.officer)
+
+        # Student forbidden from staff booking list
+        self.client.force_login(self.student.user)
+        self.assertEqual(
+            self.client.get(reverse("bookings:booking_list")).status_code, 403
+        )
+
+        # Other student cannot see someone else's booking
+        self.client.force_login(self.other_student.user)
+        self.assertEqual(
+            self.client.get(
+                reverse("bookings:booking_detail", args=[booking.pk])
+            ).status_code,
+            404,
+        )
+
+        # Owning student accepts offer
+        self.client.force_login(self.student.user)
+        resp = self.client.post(reverse("bookings:offer_accept", args=[booking.pk]))
+        self.assertRedirects(
+            resp, reverse("bookings:booking_detail", args=[booking.pk])
+        )
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, BookingStatus.CONFIRMED)
+
+        # Officer can search bookings list
+        self.client.force_login(self.officer)
+        list_resp = self.client.get(
+            reverse("bookings:booking_list"),
+            {"q": "RES1-A-101", "status": BookingStatus.CONFIRMED},
+        )
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertContains(list_resp, "Henry Clark")

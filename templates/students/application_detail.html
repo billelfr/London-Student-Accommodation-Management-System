@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Application #{{ application.pk }} — {{ application.get_status_display }}</h1>
+  <p>
+    <a href="{% url 'students:application_list' %}">Back to applications</a>
+    {% if is_editable %}
+      | <a href="{% url 'students:application_edit' application.pk %}">Edit details</a>
+    {% endif %}
+  </p>
+
+  <h2>Summary</h2>
+  <dl>
+    <dt>Academic period</dt>
+    <dd>{{ application.academic_period|default:"-" }}</dd>
+    <dt>Dates</dt>
+    <dd>{{ application.arrival_date }} to {{ application.end_date }}</dd>
+    <dt>Max budget</dt>
+    <dd>{% if application.max_budget %}&pound;{{ application.max_budget }}{% else %}-{% endif %}</dd>
+    <dt>Preferences</dt>
+    <dd>{{ application.preferences|default:"-" }}</dd>
+    <dt>Submitted at</dt>
+    <dd>{{ application.submitted_at|default:"Not submitted yet" }}</dd>
+    {% if application.decision_reason %}
+      <dt>Decision reason</dt>
+      <dd>{{ application.decision_reason }}</dd>
+    {% endif %}
+  </dl>
+
+  <h2>Accommodation Choices</h2>
+  {% if choices %}
+    <table>
+      <thead>
+        <tr>
+          <th>Rank</th>
+          <th>Type</th>
+          <th>Residence</th>
+          <th>Borough</th>
+          {% if is_editable %}<th>Action</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for choice in choices %}
+          <tr>
+            <td>{{ choice.choice_rank }}</td>
+            <td>{{ choice.type }}</td>
+            <td>{{ choice.residence|default:"Any" }}</td>
+            <td>{{ choice.borough|default:"-" }}</td>
+            {% if is_editable %}
+              <td>
+                <form method="post" action="{% url 'students:application_remove_choice' application.pk choice.pk %}" style="display:inline">
+                  {% csrf_token %}
+                  <button type="submit">Remove</button>
+                </form>
+              </td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No accommodation choices added yet.</p>
+  {% endif %}
+
+  {% if is_editable %}
+    <h3>Add Choice</h3>
+    <form method="post" action="{% url 'students:application_add_choice' application.pk %}">
+      {% csrf_token %}
+      {{ choice_form.as_p }}
+      <button type="submit">Add choice</button>
+    </form>
+  {% endif %}
+
+  <h2>Linked Guarantors</h2>
+  {% if guarantor_links %}
+    <ul>
+      {% for link in guarantor_links %}
+        <li>{{ link.guarantor.full_name }} — {{ link.get_status_display }}</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No guarantors linked yet.</p>
+  {% endif %}
+
+  {% if is_editable %}
+    <h3>Link Guarantor</h3>
+    <form method="post" action="{% url 'students:application_attach_guarantor' application.pk %}">
+      {% csrf_token %}
+      {{ guarantor_form.as_p }}
+      <button type="submit">Link guarantor</button>
+    </form>
+  {% endif %}
+
+  <h2>Documents</h2>
+  {% if documents %}
+    <ul>
+      {% for doc in documents %}
+        <li>{{ doc.doc_type }} — {{ doc.get_status_display }} ({{ doc.uploaded_at }})</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No documents uploaded yet.</p>
+  {% endif %}
+
+  <h3>Upload Document</h3>
+  <form method="post" enctype="multipart/form-data" action="{% url 'students:application_upload_document' application.pk %}">
+    {% csrf_token %}
+    {{ document_form.as_p }}
+    <button type="submit">Upload document</button>
+  </form>
+
+  <h2>Actions</h2>
+  {% if is_editable %}
+    <form method="post" action="{% url 'students:application_submit' application.pk %}" style="display:inline">
+      {% csrf_token %}
+      <button type="submit">Submit application</button>
+    </form>
+  {% endif %}
+  {% if application.status != "withdrawn" and application.status != "rejected" %}
+    <form method="post" action="{% url 'students:application_withdraw' application.pk %}" style="display:inline">
+      {% csrf_token %}
+      <button type="submit">Withdraw application</button>
+    </form>
+  {% endif %}
+{% endblock %}

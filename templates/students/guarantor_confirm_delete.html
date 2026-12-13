@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Delete Guarantor</h1>
+  <p>Are you sure you want to remove <strong>{{ guarantor.full_name }}</strong>?</p>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit">Confirm delete</button>
+    <a href="{% url 'students:guarantor_list' %}">Cancel</a>
+  </form>
+{% endblock %}
+

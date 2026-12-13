@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>My Applications</h1>
+
+  <form method="get">
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for value, label in statuses %}
+        <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>
+          {{ label }}
+        </option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+    <a href="{% url 'students:application_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+
+  <p><a href="{% url 'students:application_create' %}">New application</a></p>
+
+  {% if applications %}
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Academic Period</th>
+          <th>Dates</th>
+          <th>Max Budget</th>
+          <th>Choices</th>
+          <th>Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for app in applications %}
+          <tr>
+            <td>{{ app.pk }}</td>
+            <td>{{ app.academic_period|default:"-" }}</td>
+            <td>{{ app.arrival_date }} to {{ app.end_date }}</td>
+            <td>{% if app.max_budget %}&pound;{{ app.max_budget }}{% else %}-{% endif %}</td>
+            <td>{{ app.choices.count }}</td>
+            <td>{{ app.get_status_display }}</td>
+            <td><a href="{% url 'students:application_detail' app.pk %}">View</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No applications found.</p>
+  {% endif %}
+{% endblock %}

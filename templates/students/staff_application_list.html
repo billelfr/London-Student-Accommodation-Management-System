@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Applications (Staff)</h1>
+
+  <form method="get">
+    <input type="text" name="q" value="{{ query }}" placeholder="Search student name, email, number...">
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for value, label in statuses %}
+        <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>
+          {{ label }}
+        </option>
+      {% endfor %}
+    </select>
+    <select name="academic_period">
+      <option value="">All periods</option>
+      {% for period in academic_periods %}
+        <option value="{{ period.pk }}" {% if selected_period == period.pk|stringformat:"s" %}selected{% endif %}>
+          {{ period.name }}
+        </option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+    <a href="{% url 'students:staff_application_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+
+  {% if applications %}
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Student</th>
+          <th>University</th>
+          <th>Dates</th>
+          <th>Status</th>
+          <th>Submitted</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for app in applications %}
+          <tr>
+            <td>{{ app.pk }}</td>
+            <td>{{ app.student.user.get_full_name|default:app.student.user.email }}</td>
+            <td>{{ app.student.university|default:"-" }}</td>
+            <td>{{ app.arrival_date }} to {{ app.end_date }}</td>
+            <td>{{ app.get_status_display }}</td>
+            <td>{{ app.submitted_at|default:"-" }}</td>
+            <td>
+              <a href="{% url 'students:staff_application_detail' app.pk %}">Review</a>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No applications found.</p>
+  {% endif %}
+{% endblock %}
