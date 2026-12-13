@@ -6,7 +6,7 @@ During the model-building phase, all model work goes into the shared `models` br
 
 The models span multiple apps. For example, Dev 2's `Booking` model depends on Dev 1's `Accommodation`. Keeping this work on `models` lets those cross-app references be incomplete temporarily without breaking `main`. CI may fail on pull requests into `models` while model work is in progress; this is expected.
 
-After all model work is complete, the team leader generates the migrations once, checks that CI passes, and merges the complete set into `main`. This avoids conflicting migrations. Merge the models work on 21 December, then delete the temporary `models` branch.
+After all model work is complete, the team leader generates the migrations once, checks that CI passes, and merges the complete set into `main`. This avoids conflicting migrations. Then delete the temporary `models` branch.
 
 After the models branch is deleted, branch all new feature work from `main` using `feature/<module>`, for example `feature/properties` or `feature/accounts`.
 
