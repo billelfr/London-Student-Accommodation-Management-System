@@ -57,6 +57,14 @@ class Agreement(models.Model):
             models.CheckConstraint(
                 condition=Q(rent_amount__gte=0), name="agreement_rent_nonnegative"
             ),
+            models.CheckConstraint(
+                condition=Q(status__in=AgreementStatus.values),
+                name="agreement_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(billing_unit__in=BillingUnit.values),
+                name="agreement_billing_unit_valid",
+            ),
         ]
 
     def __str__(self):

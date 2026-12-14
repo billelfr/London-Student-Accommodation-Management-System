@@ -97,6 +97,14 @@ class AccommodationType(models.Model):
         default=GuarantorPolicy.OPTIONAL,
     )
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(guarantor_rule__in=GuarantorPolicy.values),
+                name="accommodation_type_guarantor_policy_valid",
+            )
+        ]
+
     def __str__(self):
         return self.name
 
@@ -133,6 +141,14 @@ class Accommodation(models.Model):
     facilities = models.ManyToManyField(
         "Facility", through="AccommodationFacility", related_name="accommodations"
     )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=UnitStatus.values),
+                name="accommodation_status_valid",
+            )
+        ]
 
     def __str__(self):
         return f"{self.code} ({self.room_number})"
@@ -249,6 +265,10 @@ class Rate(models.Model):
             models.CheckConstraint(
                 condition=Q(amount__gte=0), name="rate_amount_nonnegative"
             ),
+            models.CheckConstraint(
+                condition=Q(unit__in=PeriodUnit.values),
+                name="rate_period_unit_valid",
+            ),
         ]
 
     def __str__(self):
@@ -295,6 +315,14 @@ class StatusHistory(models.Model):
         blank=True,
     )
     changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=UnitStatus.values),
+                name="status_history_status_valid",
+            )
+        ]
 
     def __str__(self):
         return f"{self.accommodation}: {self.status}"

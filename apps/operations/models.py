@@ -82,7 +82,15 @@ class MaintenanceRequest(models.Model):
             models.CheckConstraint(
                 condition=Q(rating__isnull=True) | Q(rating__range=(1, 5)),
                 name="maintenance_rating_1_to_5",
-            )
+            ),
+            models.CheckConstraint(
+                condition=Q(urgency__in=UrgencyLevel.values),
+                name="maintenance_urgency_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=RequestStatus.values),
+                name="maintenance_status_valid",
+            ),
         ]
 
     def __str__(self):
@@ -155,7 +163,11 @@ class Complaint(models.Model):
             models.CheckConstraint(
                 condition=Q(rating__isnull=True) | Q(rating__range=(1, 5)),
                 name="complaint_rating_1_to_5",
-            )
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=RequestStatus.values),
+                name="complaint_status_valid",
+            ),
         ]
 
     def __str__(self):
