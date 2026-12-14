@@ -5,6 +5,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.accounts.services import log_action, notify
+from apps.students.models import ApplicationStatus
 
 from .models import Booking, BookingStatus
 
@@ -21,6 +22,8 @@ def create_offer(
     expires_in_days=DEFAULT_OFFER_EXPIRY_DAYS,
     actor=None,
 ):
+    if application.status != ApplicationStatus.ACCEPTED:
+        raise ValidationError("Offers can only be created for accepted applications.")
     start_date = start_date or application.arrival_date
     end_date = end_date or application.end_date
     if end_date <= start_date:

@@ -14,6 +14,7 @@ from apps.properties.models import (
     Floor,
     Residence,
 )
+from apps.students.models import ApplicationStatus
 from apps.students.services import create_application, register_student
 
 from .models import Booking, BookingStatus
@@ -70,6 +71,10 @@ class BookingServiceAndViewTests(TestCase):
             arrival_date=date(2026, 10, 1),
             end_date=date(2027, 5, 1),
         )
+        self.application.status = ApplicationStatus.ACCEPTED
+        self.application.save(update_fields=["status"])
+        self.other_application.status = ApplicationStatus.ACCEPTED
+        self.other_application.save(update_fields=["status"])
 
     def test_create_offer_and_confirm_and_prevent_overlap(self):
         booking = create_offer(self.application, self.room, actor=self.officer)
@@ -94,6 +99,29 @@ class BookingServiceAndViewTests(TestCase):
 
         booking.refresh_from_db()
         self.assertEqual(booking.status, BookingStatus.EXPIRED)
+
+    def test_non_accepted_application_cannot_receive_offer(self):
+        self.application.status = ApplicationStatus.DRAFT
+        self.application.save(update_fields=["status"])
+
+        with self.assertRaises(ValidationError):
+            create_offer(self.application, self.room, actor=self.officer)
+
+        self.assertFalse(Booking.objects.filter(application=self.application).exists())
+
+        self.client.force_login(self.officer)
+        response = self.client.post(
+            reverse("bookings:offer_create", args=[self.application.pk]),
+            {
+                "accommodation": self.room.pk,
+                "start_date": self.application.arrival_date.isoformat(),
+                "end_date": self.application.end_date.isoformat(),
+                "expires_in_days": 7,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "accepted applications")
+        self.assertFalse(Booking.objects.filter(application=self.application).exists())
 
     def test_decline_and_cancel_free_room(self):
         booking = create_offer(self.application, self.room, actor=self.officer)

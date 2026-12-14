@@ -26,6 +26,7 @@ from .services import (
     decide_application,
     register_student,
     submit_application,
+    upload_document,
 )
 
 
@@ -373,3 +374,71 @@ class ApplicationAndDocumentTests(TestCase):
         app.refresh_from_db()
         self.assertEqual(app.status, ApplicationStatus.ACCEPTED)
         self.assertEqual(app.decided_by, self.officer)
+
+    def test_document_upload_is_rejected_after_submission_or_decision(self):
+        app = create_application(
+            self.student,
+            academic_period=self.period,
+            arrival_date=date(2026, 9, 15),
+            end_date=date(2027, 6, 15),
+        )
+        add_application_choice(app, choice_rank=1, type=self.room_type)
+        submit_application(app)
+        upload = SimpleUploadedFile("late.txt", b"late document")
+
+        with self.assertRaises(ValidationError):
+            upload_document(
+                self.student,
+                uploaded_file=upload,
+                doc_type="Late evidence",
+                application=app,
+            )
+
+        self.client.force_login(self.student.user)
+        response = self.client.post(
+            reverse("students:application_upload_document", args=[app.pk]),
+            {
+                "doc_type": "Late evidence",
+                "file": SimpleUploadedFile("late2.txt", b"late document"),
+            },
+        )
+        self.assertRedirects(
+            response, reverse("students:application_detail", args=[app.pk])
+        )
+        self.assertFalse(Document.objects.filter(application=app).exists())
+
+        app.status = ApplicationStatus.ACCEPTED
+        app.save(update_fields=["status"])
+        with self.assertRaises(ValidationError):
+            upload_document(
+                self.student,
+                uploaded_file=SimpleUploadedFile("after-decision.txt", b"evidence"),
+                doc_type="Post-decision evidence",
+                application=app,
+            )
+        self.assertFalse(Document.objects.filter(application=app).exists())
+
+    def test_staff_cannot_decide_draft_or_withdrawn_application(self):
+        app = create_application(
+            self.student,
+            academic_period=self.period,
+            arrival_date=date(2026, 9, 15),
+            end_date=date(2027, 6, 15),
+        )
+        with self.assertRaises(ValidationError):
+            decide_application(
+                app, staff_user=self.officer, status=ApplicationStatus.ACCEPTED
+            )
+        app.refresh_from_db()
+        self.assertEqual(app.status, ApplicationStatus.DRAFT)
+        self.assertIsNone(app.decided_at)
+
+        app.status = ApplicationStatus.WITHDRAWN
+        app.save(update_fields=["status"])
+        with self.assertRaises(ValidationError):
+            decide_application(
+                app, staff_user=self.officer, status=ApplicationStatus.ACCEPTED
+            )
+        app.refresh_from_db()
+        self.assertEqual(app.status, ApplicationStatus.WITHDRAWN)
+        self.assertIsNone(app.decided_at)
