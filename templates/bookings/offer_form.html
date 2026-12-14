@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Create Offer for Application #{{ application.pk }}</h1>
+  <p>
+    Student: <strong>{{ application.student.user.get_full_name|default:application.student.user.email }}</strong>
+    ({{ application.student.user.email }})
+  </p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Send offer</button>
+    <a href="{% url 'students:staff_application_detail' application.pk %}">Cancel</a>
+  </form>
+{% endblock %}

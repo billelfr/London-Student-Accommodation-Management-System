@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Student Profile</h1>
+  <p>
+    <a href="{% url 'students:profile_edit' %}">Edit profile</a>
+    |
+    <a href="{% url 'students:guarantor_list' %}">Manage guarantors</a>
+  </p>
+
+  <h2>Account &amp; Contact</h2>
+  <dl>
+    <dt>Name</dt>
+    <dd>{{ student.user.get_full_name|default:"-" }}</dd>
+    <dt>Email</dt>
+    <dd>{{ student.user.email }}</dd>
+    <dt>Phone</dt>
+    <dd>{{ student.user.phone|default:"-" }}</dd>
+    <dt>Current address</dt>
+    <dd>{{ student.current_address|default:"-" }}</dd>
+  </dl>
+
+  <h2>Academic Details</h2>
+  <dl>
+    <dt>University</dt>
+    <dd>{{ student.university|default:"-" }}</dd>
+    <dt>Academic period</dt>
+    <dd>{{ student.academic_period|default:"-" }}</dd>
+    <dt>Student number</dt>
+    <dd>{{ student.student_number|default:"-" }}</dd>
+    <dt>Course</dt>
+    <dd>{{ student.course|default:"-" }}</dd>
+    <dt>Study level</dt>
+    <dd>{{ student.study_level|default:"-" }}</dd>
+    <dt>Course start date</dt>
+    <dd>{{ student.course_start_date|default:"-" }}</dd>
+    <dt>Intended arrival date</dt>
+    <dd>{{ student.intended_arrival_date|default:"-" }}</dd>
+  </dl>
+
+  <h2>Emergency Contact</h2>
+  <dl>
+    <dt>Name</dt>
+    <dd>{{ student.emergency_name|default:"-" }}</dd>
+    <dt>Relationship</dt>
+    <dd>{{ student.emergency_relation|default:"-" }}</dd>
+    <dt>Phone</dt>
+    <dd>{{ student.emergency_phone|default:"-" }}</dd>
+  </dl>
+
+  <h2>Guarantors ({{ guarantors|length }})</h2>
+  {% if guarantors %}
+    <ul>
+      {% for guarantor in guarantors %}
+        <li>
+          {{ guarantor.full_name }}
+          {% if guarantor.relationship %}({{ guarantor.relationship }}){% endif %}
+          — {{ guarantor.email|default:"No email" }}
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p>No guarantors added yet.</p>
+  {% endif %}
+{% endblock %}
+
