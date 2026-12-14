@@ -2,6 +2,7 @@ from django.contrib import admin
 
 from .models import (
     Accommodation,
+    AccommodationFacility,
     AccommodationPhoto,
     AccommodationType,
     Building,
@@ -20,6 +21,12 @@ from .models import (
 class AccommodationPhotoInline(admin.TabularInline):
     model = AccommodationPhoto
     extra = 0
+
+
+class AccommodationFacilityInline(admin.TabularInline):
+    model = AccommodationFacility
+    autocomplete_fields = ("facility",)
+    extra = 1
 
 
 @admin.register(Residence)
@@ -58,7 +65,7 @@ class AccommodationAdmin(admin.ModelAdmin):
     list_filter = ("status", "type", "is_accessible", "floor__building__residence")
     search_fields = ("code", "room_number")
     
-    inlines = [AccommodationPhotoInline]
+    inlines = [AccommodationPhotoInline, AccommodationFacilityInline]
 
 
 @admin.register(Facility)
