@@ -46,6 +46,10 @@ class Booking(models.Model):
                 condition=Q(end_date__gt=F("start_date")),
                 name="booking_end_after_start",
             ),
+            models.CheckConstraint(
+                condition=Q(status__in=BookingStatus.values),
+                name="booking_status_valid",
+            ),
             ExclusionConstraint(
                 name="booking_no_overlap_per_accommodation",
                 expressions=[

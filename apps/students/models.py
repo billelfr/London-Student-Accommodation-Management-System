@@ -133,7 +133,11 @@ class Application(models.Model):
             models.CheckConstraint(
                 condition=Q(end_date__gt=F("arrival_date")),
                 name="application_end_after_arrival",
-            )
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=ApplicationStatus.values),
+                name="application_status_valid",
+            ),
         ]
 
     def __str__(self):
@@ -196,7 +200,11 @@ class ApplicationGuarantor(models.Model):
             models.UniqueConstraint(
                 fields=("application", "guarantor"),
                 name="unique_guarantor_per_application",
-            )
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=CheckStatus.values),
+                name="application_guarantor_status_valid",
+            ),
         ]
 
     def __str__(self):
@@ -227,6 +235,14 @@ class Document(models.Model):
         max_length=20, choices=CheckStatus.choices, default=CheckStatus.PENDING
     )
     uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(status__in=CheckStatus.values),
+                name="document_check_status_valid",
+            )
+        ]
 
     def __str__(self):
         return f"{self.doc_type} for {self.student}"
