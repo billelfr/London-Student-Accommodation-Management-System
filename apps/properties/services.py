@@ -16,14 +16,163 @@ from .models import (
 )
 
 
-def is_available(room, start, end):
-    # TODO: Check accommodation and unavailability records.
-    return True
+from datetime import timedelta
+from decimal import Decimal, ROUND_HALF_UP
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import F, Q
+from django.utils import timezone
+
+from apps.accounts.services import log_action
+from apps.bookings.models import Booking, BookingStatus
+
+from .models import (
+    Accommodation,
+    AccommodationFacility,
+    PeriodUnit,
+    Rate,
+    Residence,
+    StatusHistory,
+    Unavailability,
+    UnitStatus,
+)
+
+MONEY_QUANT = Decimal("0.01")
+DAYS_PER_WEEK = Decimal("7")
+DAYS_PER_MONTH = Decimal("30")
 
 
-def estimate_cost(room, start, end):
-    # TODO: Calculate the actual rate, deposit, and billing unit.
-    return 0
+def _validate_stay_dates(start_date, end_date):
+    if start_date is None or end_date is None:
+        raise ValidationError("Both start_date and end_date are required.")
+    if end_date <= start_date:
+        raise ValidationError("End date must be after start date.")
+
+
+def is_available(accommodation, start_date, end_date, *, exclude_booking_id=None) -> bool:
+    """Return True if accommodation has no blocking booking or unavailability in [start_date, end_date).
+
+    Read-only: expired offers are ignored without modifying booking state.
+    """
+    _validate_stay_dates(start_date, end_date)
+    now = timezone.now()
+
+    blocking_bookings = Booking.objects.filter(
+        accommodation=accommodation,
+        start_date__lt=end_date,
+        end_date__gt=start_date,
+    ).filter(
+        Q(status=BookingStatus.CONFIRMED)
+        | Q(
+            status=BookingStatus.OFFERED,
+            offer_expires_at__isnull=True,
+        )
+        | Q(
+            status=BookingStatus.OFFERED,
+            offer_expires_at__gt=now,
+        )
+    )
+    if exclude_booking_id is not None:
+        blocking_bookings = blocking_bookings.exclude(pk=exclude_booking_id)
+
+    if blocking_bookings.exists():
+        return False
+
+    blocking_unavailabilities = Unavailability.objects.filter(
+        accommodation=accommodation,
+        start_date__lt=end_date,
+    ).filter(Q(end_date__isnull=True) | Q(end_date__gt=start_date))
+
+    return not blocking_unavailabilities.exists()
+
+
+def select_rate(accommodation, start_date, end_date, *, academic_period=None) -> Rate | None:
+    """Select the single deterministic Rate covering every occupied night of [start_date, end_date).
+
+    Returns None when no single rate covers the full stay.
+    """
+    _validate_stay_dates(start_date, end_date)
+    last_night = end_date - timedelta(days=1)
+
+    rates = Rate.objects.filter(
+        residence=accommodation.floor.building.residence,
+        type=accommodation.type,
+        valid_from__lte=start_date,
+        valid_to__gte=last_night,
+    )
+
+    if academic_period is not None:
+        rates = rates.filter(
+            Q(academic_period=academic_period) | Q(academic_period__isnull=True)
+        )
+        candidates = list(rates.annotate(span=F("valid_to") - F("valid_from")))
+        candidates.sort(
+            key=lambda r: (
+                0 if r.academic_period_id == academic_period.id else 1,
+                r.span,
+                -r.valid_from.toordinal(),
+                -r.id,
+            )
+        )
+    else:
+        candidates = list(rates.annotate(span=F("valid_to") - F("valid_from")))
+        candidates.sort(
+            key=lambda r: (
+                0 if r.academic_period_id is None else 1,
+                r.span,
+                -r.valid_from.toordinal(),
+                -r.id,
+            )
+        )
+
+    return candidates[0] if candidates else None
+
+
+def estimate_cost(
+    accommodation_or_rate,
+    start_date,
+    end_date,
+    *,
+    academic_period=None,
+) -> Decimal:
+    """Estimate stay cost as a Decimal using the rate's explicit week/month unit.
+
+    Partial periods are prorated linearly:
+    - week:  amount * nights / 7
+    - month: amount * nights / 30
+    Discounts (discount_percent) are applied before ROUND_HALF_UP to 0.01.
+    """
+    _validate_stay_dates(start_date, end_date)
+
+    if isinstance(accommodation_or_rate, Rate):
+        rate = accommodation_or_rate
+        last_night = end_date - timedelta(days=1)
+        if rate.valid_from > start_date or rate.valid_to < last_night:
+            raise ValidationError("Selected rate does not cover the full stay.")
+    else:
+        rate = select_rate(
+            accommodation_or_rate,
+            start_date,
+            end_date,
+            academic_period=academic_period,
+        )
+        if rate is None:
+            raise ValidationError("No single rate covers the requested stay.")
+
+    nights = Decimal((end_date - start_date).days)
+    if rate.unit == PeriodUnit.WEEK:
+        total = rate.amount * nights / DAYS_PER_WEEK
+    elif rate.unit == PeriodUnit.MONTH:
+        total = rate.amount * nights / DAYS_PER_MONTH
+    else:
+        raise ValidationError(f"Unsupported billing unit: {rate.unit}")
+
+    if rate.discount_percent is not None:
+        total *= (Decimal("100") - rate.discount_percent) / Decimal("100")
+
+    return total.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
 
 
 def _validate_accommodation_invariants(*, floor, flat, capacity, area, reference_weekly_rate):
