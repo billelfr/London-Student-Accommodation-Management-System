@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>{{ agreement }}</h1>
+  <dl>
+    <dt>Status</dt><dd>{{ agreement.get_status_display }}</dd>
+    <dt>Rent</dt><dd>{{ agreement.rent_amount }} / {{ agreement.get_billing_unit_display }}</dd>
+    <dt>Deposit</dt><dd>{{ agreement.deposit_amount|default:"-" }}</dd>
+    <dt>Sent</dt><dd>{{ agreement.sent_at|default:"-" }}</dd>
+    <dt>Accepted</dt><dd>{{ agreement.accepted_at|default:"-" }}</dd>
+  </dl>
+  <h2>Occupants</h2>
+  <ul>{% for occupant in occupants %}<li>{{ occupant.student.user.get_full_name }} ({{ occupant.student.user.email }})</li>{% empty %}<li>No occupants recorded.</li>{% endfor %}</ul>
+  {% if is_staff and latest and agreement.status == "draft" %}
+    <form method="post" action="{% url 'agreements:send' agreement.pk %}">{% csrf_token %}<button type="submit">Send to occupants</button></form>
+  {% endif %}
+  {% if is_occupant and agreement.status == "sent" %}
+    <form method="post" action="{% url 'agreements:accept' agreement.pk %}">{% csrf_token %}<button type="submit">Accept agreement</button></form>
+  {% endif %}
+  {% if is_staff and agreement.status != "active" and agreement.status != "cancelled" and agreement.status != "completed" %}
+    <form method="post" action="{% url 'agreements:cancel' agreement.pk %}">{% csrf_token %}<button type="submit">Cancel version</button></form>
+  {% endif %}
+  <h2>Inspections</h2>
+  <ul>{% for inspection in inspections %}<li>{{ inspection.get_kind_display }} — {{ inspection.inspected_at }} ({{ inspection.items.count }} items)</li>{% empty %}<li>No inspections recorded.</li>{% endfor %}</ul>
+  <p><a href="{% url 'agreements:booking_agreements' agreement.booking_id %}">All booking versions</a></p>
+{% endblock %}

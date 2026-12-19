@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Agreements for booking #{{ booking.pk }}</h1>
+  {% if is_staff and booking.status == "confirmed" %}
+    <p><a href="{% url 'agreements:create' booking.pk %}">Create agreement version</a></p>
+    <p><a href="{% url 'agreements:inspection_create' booking.pk 'check_in' %}">Record check-in</a> · <a href="{% url 'agreements:inspection_create' booking.pk 'check_out' %}">Record check-out</a></p>
+  {% endif %}
+  <ul>
+    {% for agreement in agreements %}
+      <li><a href="{% url 'agreements:detail' agreement.pk %}">Version {{ agreement.version }}</a> — {{ agreement.get_status_display }}</li>
+    {% empty %}<li>No agreement versions yet.</li>{% endfor %}
+  </ul>
+{% endblock %}

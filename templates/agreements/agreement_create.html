@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Create agreement for booking #{{ booking.pk }}</h1>
+  <p>Rent and billing terms are copied from the rate covering this stay. The booking student is included automatically.</p>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Create version</button>
+  </form>
+{% endblock %}

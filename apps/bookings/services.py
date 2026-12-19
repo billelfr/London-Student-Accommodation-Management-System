@@ -1,16 +1,28 @@
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.utils import timezone
 
 from apps.accounts.services import log_action, notify
-from apps.students.models import ApplicationStatus
+from apps.agreements.models import AgreementStatus
+from apps.properties.services import is_available
+from apps.students.models import Application, ApplicationStatus
 
 from .models import Booking, BookingStatus
 
 
 DEFAULT_OFFER_EXPIRY_DAYS = 7
+
+
+def expire_offers(*, now=None):
+    """Close expired offers while retaining their booking rows for history."""
+    now = now or timezone.now()
+    return Booking.objects.filter(
+        status=BookingStatus.OFFERED,
+        offer_expires_at__isnull=False,
+        offer_expires_at__lte=now,
+    ).update(status=BookingStatus.EXPIRED, closed_at=now)
 
 
 def create_offer(
@@ -22,8 +34,8 @@ def create_offer(
     expires_in_days=DEFAULT_OFFER_EXPIRY_DAYS,
     actor=None,
 ):
-    if application.status != ApplicationStatus.ACCEPTED:
-        raise ValidationError("Offers can only be created for accepted applications.")
+    now = timezone.now()
+    expire_offers(now=now)
     start_date = start_date or application.arrival_date
     end_date = end_date or application.end_date
     if end_date <= start_date:
@@ -31,27 +43,50 @@ def create_offer(
     if expires_in_days <= 0:
         raise ValidationError("Offer expiry must be at least 1 day.")
 
-    offer_expires_at = timezone.now() + timedelta(days=expires_in_days)
+    for attempt in range(2):
+        try:
+            with transaction.atomic():
+                locked_application = Application.objects.select_for_update().get(
+                    pk=application.pk
+                )
+                if locked_application.status != ApplicationStatus.ACCEPTED:
+                    raise ValidationError(
+                        "Offers can only be created for accepted applications."
+                    )
+                if not is_available(room, start_date, end_date):
+                    raise ValidationError(
+                        "This accommodation is not available for the selected dates."
+                    )
+                booking = Booking.objects.create(
+                    application=locked_application,
+                    student=locked_application.student,
+                    accommodation=room,
+                    start_date=start_date,
+                    end_date=end_date,
+                    status=BookingStatus.OFFERED,
+                    offer_expires_at=now + timedelta(days=expires_in_days),
+                )
+            break
+        except IntegrityError as exc:
+            # The exclusion constraint is the final guard when two requests race.
+            raise ValidationError(
+                "This accommodation is already offered or confirmed for overlapping dates."
+            ) from exc
+        except OperationalError as exc:
+            # PostgreSQL may deadlock while both transactions check the exclusion
+            # constraint. Retry once; the committed winner is then visible to the
+            # availability check above.
+            sqlstate = getattr(getattr(exc, "__cause__", None), "sqlstate", None)
+            if sqlstate not in {"40P01", "40001"} or attempt:
+                if sqlstate in {"40P01", "40001"}:
+                    raise ValidationError(
+                        "This accommodation is already offered or confirmed for overlapping dates."
+                    ) from exc
+                raise
 
-    try:
-        with transaction.atomic():
-            booking = Booking.objects.create(
-                application=application,
-                student=application.student,
-                accommodation=room,
-                start_date=start_date,
-                end_date=end_date,
-                status=BookingStatus.OFFERED,
-                offer_expires_at=offer_expires_at,
-            )
-    except IntegrityError as exc:
-        raise ValidationError(
-            "This accommodation is already offered or confirmed for overlapping dates."
-        ) from exc
-
-    log_action(actor or application.student.user, "booking_offer_created", booking)
+    log_action(actor or locked_application.student.user, "booking_offer_created", booking)
     notify(
-        application.student.user,
+        locked_application.student.user,
         "Accommodation offer received",
         f"You have a new offer for {room} ({start_date} to {end_date}).",
     )
@@ -59,46 +94,86 @@ def create_offer(
 
 
 def confirm(booking, *, actor=None):
-    if booking.status != BookingStatus.OFFERED:
-        raise ValidationError("Only offered bookings can be confirmed.")
-    if booking.offer_expires_at and booking.offer_expires_at < timezone.now():
-        booking.status = BookingStatus.EXPIRED
-        booking.closed_at = timezone.now()
-        booking.save(update_fields=["status", "closed_at"])
-        raise ValidationError("This offer has expired.")
+    expired = False
+    with transaction.atomic():
+        current = Booking.objects.select_for_update().select_related(
+            "student__user", "accommodation"
+        ).get(pk=booking.pk)
+        if current.status != BookingStatus.OFFERED:
+            raise ValidationError("Only offered bookings can be confirmed.")
+        now = timezone.now()
+        if current.offer_expires_at and current.offer_expires_at <= now:
+            current.status = BookingStatus.EXPIRED
+            current.closed_at = now
+            current.save(update_fields=["status", "closed_at"])
+            expired = True
+        else:
+            if not is_available(
+                current.accommodation,
+                current.start_date,
+                current.end_date,
+                exclude_booking_id=current.pk,
+            ):
+                raise ValidationError(
+                    "This accommodation is no longer available for the offered dates."
+                )
+            current.status = BookingStatus.CONFIRMED
+            current.confirmed_at = now
+            current.save(update_fields=["status", "confirmed_at"])
 
-    booking.status = BookingStatus.CONFIRMED
-    booking.confirmed_at = timezone.now()
-    booking.save(update_fields=["status", "confirmed_at"])
-    log_action(actor or booking.student.user, "booking_confirmed", booking)
+    if expired:
+        raise ValidationError("This offer has expired.")
+    booking.status = current.status
+    booking.confirmed_at = current.confirmed_at
+    log_action(actor or current.student.user, "booking_confirmed", current)
     notify(
-        booking.student.user,
+        current.student.user,
         "Booking confirmed",
-        f"Your booking for {booking.accommodation} is confirmed.",
+        f"Your booking for {current.accommodation} is confirmed.",
     )
-    return booking
+    return current
 
 
 def decline(booking, *, actor=None):
-    if booking.status != BookingStatus.OFFERED:
-        raise ValidationError("Only offered bookings can be declined.")
-    booking.status = BookingStatus.DECLINED
-    booking.closed_at = timezone.now()
-    booking.save(update_fields=["status", "closed_at"])
-    log_action(actor or booking.student.user, "booking_declined", booking)
-    return booking
+    with transaction.atomic():
+        current = Booking.objects.select_for_update().select_related(
+            "student__user"
+        ).get(pk=booking.pk)
+        if current.status != BookingStatus.OFFERED:
+            raise ValidationError("Only offered bookings can be declined.")
+        current.status = BookingStatus.DECLINED
+        current.closed_at = timezone.now()
+        current.save(update_fields=["status", "closed_at"])
+
+    booking.status = current.status
+    booking.closed_at = current.closed_at
+    log_action(actor or current.student.user, "booking_declined", current)
+    return current
 
 
 def cancel(booking, *, actor=None):
-    if booking.status not in (BookingStatus.OFFERED, BookingStatus.CONFIRMED):
-        raise ValidationError("Only offered or confirmed bookings can be cancelled.")
-    booking.status = BookingStatus.CANCELLED
-    booking.closed_at = timezone.now()
-    booking.save(update_fields=["status", "closed_at"])
-    log_action(actor or booking.student.user, "booking_cancelled", booking)
+    with transaction.atomic():
+        current = Booking.objects.select_for_update().select_related(
+            "student__user", "accommodation"
+        ).get(pk=booking.pk)
+        if current.status not in (BookingStatus.OFFERED, BookingStatus.CONFIRMED):
+            raise ValidationError("Only offered or confirmed bookings can be cancelled.")
+        if current.status == BookingStatus.CONFIRMED and current.agreements.exclude(
+            status__in=(AgreementStatus.CANCELLED, AgreementStatus.COMPLETED)
+        ).exists():
+            raise ValidationError(
+                "Cancel or complete the agreement before cancelling this booking."
+            )
+        current.status = BookingStatus.CANCELLED
+        current.closed_at = timezone.now()
+        current.save(update_fields=["status", "closed_at"])
+
+    booking.status = current.status
+    booking.closed_at = current.closed_at
+    log_action(actor or current.student.user, "booking_cancelled", current)
     notify(
-        booking.student.user,
+        current.student.user,
         "Booking cancelled",
-        f"Your booking for {booking.accommodation} has been cancelled.",
+        f"Your booking for {current.accommodation} has been cancelled.",
     )
-    return booking
+    return current

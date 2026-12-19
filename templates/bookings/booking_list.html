@@ -41,6 +41,7 @@
             <td>{{ booking.get_status_display }}</td>
             <td>{{ booking.offer_expires_at|default:"-" }}</td>
             <td>
+              <a href="{% url 'agreements:booking_agreements' booking.pk %}">Agreements</a>
               {% if booking.status == "offered" or booking.status == "confirmed" %}
                 <form method="post" action="{% url 'bookings:staff_booking_cancel' booking.pk %}" style="display:inline">
                   {% csrf_token %}

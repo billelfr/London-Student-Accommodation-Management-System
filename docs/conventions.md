@@ -50,7 +50,9 @@ confirm_booking(booking, *, actor)
 create_agreement(booking, *, actor) -> Agreement
 ```
 
-Booking validates accepted application, student ownership, dates, availability, and expiration. PostgreSQL exclusion constraint `booking_no_overlap_per_accommodation` handles races. Agreement versions are append-only: create a new version rather than overwrite an issued/accepted version. Inspection records are retained for check-in and check-out.
+Booking validates accepted application, student ownership, dates, property availability, and offer expiration. The PostgreSQL exclusion constraint `booking_no_overlap_per_accommodation` handles overlapping writes; the service retries a PostgreSQL deadlock once and returns a validation conflict if another offer won. Expired offers stay in the database with status `expired` and a close timestamp. Schedule `python manage.py expire_booking_offers` periodically (for example once a minute) so expired offers release their dates even when no user opens a booking page.
+
+Agreements are created only for confirmed bookings and use the shared `select_rate()` contract with the booking application's academic period. The selected rate, billing unit, deposit, included services, and discounted rent amount are snapshotted on the agreement for finance billing. Occupants include the booking student and must fit the accommodation capacity. Agreement versions retain their prior rows and status; close the current version before creating its replacement. Only occupants can accept a sent agreement. Check-in requires an accepted agreement and activates it; check-out requires a retained check-in inspection and completes both the agreement and booking. Active agreements must be closed by check-out, and a booking with a live agreement cannot be cancelled. Inspection rows and their item condition records are retained as lifecycle evidence.
 
 ### Finance (Firas; agreement input coordinated with Lead)
 
