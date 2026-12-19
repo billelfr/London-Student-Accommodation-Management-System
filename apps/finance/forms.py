@@ -7,6 +7,8 @@ from django.utils import timezone
 
 from apps.agreements.models import AgreementStatus, InspectionItem
 
+from .services import payment_unapplied
+
 from .models import (
     Deposit,
     DepositDeduction,
@@ -196,10 +198,7 @@ class PaymentAllocationForm(forms.ModelForm):
             )
             return cleaned_data
 
-        unapplied = self.payment.amount - (
-            self.payment.allocations.aggregate(total=Sum("amount"))["total"]
-            or Decimal("0.00")
-        )
+        unapplied = payment_unapplied(self.payment)
         if amount > unapplied:
             self.add_error(
                 "amount", f"Only {unapplied} remains unapplied on this payment."
@@ -221,19 +220,16 @@ class PaymentAllocationForm(forms.ModelForm):
 
 
 class DepositForm(forms.ModelForm):
+    """Creates or edits the deposit record itself.
+
+    Receipt, deductions and refunds are ledger events with their own rules in
+    apps.finance.services, so those amounts are not editable here: letting a
+    form overwrite them would bypass the "cannot exceed funds held" invariant.
+    """
+
     class Meta:
         model = Deposit
-        fields = (
-            "booking",
-            "amount_received",
-            "received_on",
-            "amount_refunded",
-            "refunded_on",
-        )
-        widgets = {
-            "received_on": forms.DateInput(attrs={"type": "date"}),
-            "refunded_on": forms.DateInput(attrs={"type": "date"}),
-        }
+        fields = ("booking",)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -273,28 +269,6 @@ class DepositForm(forms.ModelForm):
                     "The accepted agreement does not specify a deposit amount.",
                 )
 
-        received = cleaned_data.get("amount_received")
-        refunded = cleaned_data.get("amount_refunded")
-        received_on = cleaned_data.get("received_on")
-        refunded_on = cleaned_data.get("refunded_on")
-
-        if received is not None and received_on is None:
-            self.add_error("received_on", "Record the date the deposit was received.")
-        if refunded is not None and refunded_on is None:
-            self.add_error("refunded_on", "Record the date the deposit was refunded.")
-
-        # Finding F-04: the full invariant (refund + deductions <= received) is a
-        # P3-04 service rule; this is the part expressible on a single form.
-        if refunded is not None:
-            if received is None:
-                self.add_error(
-                    "amount_refunded", "Nothing has been received to refund yet."
-                )
-            elif refunded > received:
-                self.add_error(
-                    "amount_refunded",
-                    "The refund cannot be greater than the amount received.",
-                )
         return cleaned_data
 
     def save(self, commit=True):
@@ -306,6 +280,30 @@ class DepositForm(forms.ModelForm):
             self.save_m2m()
         return deposit
 
+
+class DepositReceiptForm(forms.Form):
+    amount = forms.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.01"))
+    received_on = forms.DateField(widget=forms.DateInput(attrs={"type": "date"}))
+
+
+class DepositRefundForm(forms.Form):
+    amount = forms.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal("0.00"))
+    refunded_on = forms.DateField(widget=forms.DateInput(attrs={"type": "date"}))
+
+
+class InvoiceGenerationForm(forms.Form):
+    """Runs the billing schedule for one agreement up to a chosen date."""
+
+    agreement = forms.ModelChoiceField(queryset=None)
+    through_date = forms.DateField(widget=forms.DateInput(attrs={"type": "date"}))
+
+    def __init__(self, *args, **kwargs):
+        from apps.agreements.models import Agreement
+
+        super().__init__(*args, **kwargs)
+        self.fields["agreement"].queryset = Agreement.objects.select_related(
+            "booking__student__user", "booking__accommodation"
+        ).order_by("-id")
 
 class DepositDeductionForm(forms.ModelForm):
     class Meta:

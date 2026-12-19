@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from apps.accounts.models import Role
 from apps.accounts.services import log_action, notify
+from apps.bookings.models import BookingStatus
 
 from .models import (
     Application,
@@ -265,6 +266,13 @@ def submit_application(application):
 def withdraw_application(application):
     if application.status in (ApplicationStatus.WITHDRAWN, ApplicationStatus.REJECTED):
         raise ValidationError("This application cannot be withdrawn.")
+    if (
+        application.status == ApplicationStatus.ACCEPTED
+        and application.bookings.filter(status=BookingStatus.CONFIRMED).exists()
+    ):
+        raise ValidationError(
+            "An accepted application cannot be withdrawn while it has a confirmed booking."
+        )
     application.status = ApplicationStatus.WITHDRAWN
     application.save(update_fields=["status"])
     log_action(application.student.user, "application_withdrawn", application)
@@ -280,6 +288,9 @@ def decide_application(
         )
     if status not in STAFF_DECISION_STATUSES:
         raise ValidationError("Invalid decision status.")
+    decision_reason = (decision_reason or "").strip()
+    if status == ApplicationStatus.REJECTED and not decision_reason:
+        raise ValidationError("A reason is required when rejecting an application.")
     application.status = status
     application.decision_reason = decision_reason
     application.officer_notes = officer_notes

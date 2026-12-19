@@ -13,10 +13,12 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -48,6 +50,23 @@ from .models import (
     Payment,
     PaymentAllocation,
 )
+from .services import (
+    ZERO,
+    allocate_payment,
+    cancel_payment,
+    deduct_from_deposit,
+    deposit_deducted,
+    deposit_held,
+    generate_invoices,
+    invoice_outstanding,
+    invoice_total,
+    outstanding_balance,
+    payment_unapplied,
+    record_deposit_receipt,
+    refund_deposit,
+)
+from .forms import PaymentAllocationForm
+from .views import invoices_with_totals
 
 
 User = get_user_model()
@@ -97,13 +116,22 @@ class FinanceFixtureMixin:
             billing_unit=BillingUnit.WEEK,
         )
 
+    _invoice_sequence = 0
+
     def make_invoice(self, **overrides):
+        """Each call covers a distinct period.
+
+        The live-period uniqueness constraint (finding F-07) means two invoices
+        for one agreement cannot share a period, so the helper steps forward.
+        """
+        type(self)._invoice_sequence += 1
+        offset = timedelta(days=30 * type(self)._invoice_sequence)
         values = {
             "agreement": self.agreement,
             "invoice_number": None,
-            "period_start": date(2026, 9, 15),
-            "period_end": date(2026, 10, 14),
-            "due_date": date(2026, 9, 1),
+            "period_start": date(2026, 9, 15) + offset,
+            "period_end": date(2026, 10, 14) + offset,
+            "due_date": date(2026, 9, 1) + offset,
         }
         values.update(overrides)
         return Invoice.objects.create(**values)
@@ -488,6 +516,14 @@ class InvoiceCrudTests(FinanceViewFixtureMixin, TestCase):
 
 
 class InvoiceFilterTests(FinanceViewFixtureMixin, TestCase):
+    def test_cancelled_invoice_has_zero_annotated_outstanding_balance(self):
+        cancelled = self.invoice_with_line(invoice_number="INV-CANCELLED")
+        cancelled.is_cancelled = True
+        cancelled.save(update_fields=["is_cancelled"])
+
+        row = invoices_with_totals().get(pk=cancelled.pk)
+        self.assertEqual(row.balance, Decimal("0.00"))
+
     def test_state_filters_partition_the_list(self):
         self.login_finance()
         today = timezone.localdate()
@@ -798,6 +834,29 @@ class DepositCrudTests(FinanceViewFixtureMixin, TestCase):
         self.assertContains(response, "accepted agreement is required")
         self.assertFalse(Deposit.objects.filter(booking=self.booking).exists())
 
+    def test_deposit_detail_remaining_held_subtracts_a_refund(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        deduct_from_deposit(
+            deposit,
+            reason="Damage",
+            amount=Decimal("120.00"),
+            actor=self.finance_officer,
+        )
+        refund_deposit(
+            deposit,
+            amount=Decimal("380.00"),
+            refunded_on=date(2027, 6, 20),
+            actor=self.finance_officer,
+        )
+
+        response = self.client.get(
+            reverse("finance:deposit_detail", args=[deposit.pk])
+        )
+        self.assertContains(response, "<strong>0.00</strong>")
+
     def test_deduction_cannot_exceed_the_amount_held(self):
         self.login_finance()
         deposit = self.make_deposit(
@@ -820,25 +879,32 @@ class DepositCrudTests(FinanceViewFixtureMixin, TestCase):
         self.assertContains(response, "before deducting")
         self.assertEqual(deposit.deductions.count(), 0)
 
-    def test_refund_cannot_exceed_the_amount_received(self):
+    def test_refund_cannot_exceed_the_amount_held(self):
+        """Refunds go through their own endpoint; the edit form cannot set them."""
         self.login_finance()
         deposit = self.make_deposit(
             amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
         )
         response = self.client.post(
-            reverse("finance:deposit_edit", args=[deposit.pk]),
-            {
-                "booking": deposit.booking.pk,
-                "amount_required": "500.00",
-                "amount_received": "500.00",
-                "received_on": "2026-09-01",
-                "amount_refunded": "600.00",
-                "refunded_on": "2027-06-20",
-            },
+            reverse("finance:deposit_refund", args=[deposit.pk]),
+            {"amount": "600.00", "refunded_on": "2027-06-20"},
         )
-        self.assertContains(response, "cannot be greater than the amount received")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "must return the whole")
         deposit.refresh_from_db()
         self.assertIsNone(deposit.amount_refunded)
+
+    def test_refund_of_the_held_amount_is_accepted(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        self.client.post(
+            reverse("finance:deposit_refund", args=[deposit.pk]),
+            {"amount": "500.00", "refunded_on": "2027-06-20"},
+        )
+        deposit.refresh_from_db()
+        self.assertEqual(deposit.amount_refunded, Decimal("500.00"))
 
     def test_valid_deduction_is_recorded(self):
         self.login_finance()
@@ -930,4 +996,610 @@ class FinancePermissionTests(FinanceViewFixtureMixin, TestCase):
         self.client.force_login(self.student.user)
         self.assertNotContains(
             self.client.get(reverse("finance:my_invoices")), "INV-HIDDEN"
+        )
+
+
+# =========================================================================== #
+# Task P3-04 — invoice, allocation, balance and deposit workflows
+# =========================================================================== #
+
+
+class BillingScheduleTests(FinanceViewFixtureMixin, TestCase):
+    """The booking runs 2026-09-15 to 2027-06-15, half-open, at 250.00/week."""
+
+    def test_weekly_schedule_tiles_the_stay_without_gaps_or_overlap(self):
+        invoices = generate_invoices(
+            self.agreement, through_date=date(2026, 10, 15), actor=self.finance_officer
+        )
+        periods = [(i.period_start, i.period_end) for i in invoices]
+
+        self.assertEqual(periods[0], (date(2026, 9, 15), date(2026, 9, 21)))
+        self.assertEqual(periods[1], (date(2026, 9, 22), date(2026, 9, 28)))
+        for earlier, later in zip(periods, periods[1:]):
+            self.assertEqual(later[0] - earlier[1], timedelta(days=1))
+
+    def test_rent_is_due_at_the_start_of_the_period_it_covers(self):
+        invoice = generate_invoices(
+            self.agreement, through_date=date(2026, 9, 15), actor=self.finance_officer
+        )[0]
+        self.assertEqual(invoice.due_date, invoice.period_start)
+
+    def test_a_whole_period_is_charged_at_the_agreement_rate(self):
+        invoice = generate_invoices(
+            self.agreement, through_date=date(2026, 9, 15), actor=self.finance_officer
+        )[0]
+        self.assertEqual(invoice_total(invoice), Decimal("250.00"))
+
+    def test_a_short_final_period_is_pro_rated_by_days(self):
+        booking = Booking.objects.create(
+            student=self.student,
+            accommodation=self.room,
+            start_date=date(2030, 1, 1),
+            end_date=date(2030, 1, 11),  # ten days: one week plus three
+        )
+        agreement = Agreement.objects.create(
+            booking=booking,
+            rent_amount=Decimal("70.00"),
+            billing_unit=BillingUnit.WEEK,
+        )
+        invoices = generate_invoices(
+            agreement, through_date=date(2030, 2, 1), actor=self.finance_officer
+        )
+
+        self.assertEqual(len(invoices), 2)
+        self.assertEqual(invoice_total(invoices[0]), Decimal("70.00"))
+        # 3 of 7 days at 70.00 => 30.00
+        self.assertEqual(invoice_total(invoices[1]), Decimal("30.00"))
+        self.assertEqual(invoices[1].period_end, date(2030, 1, 10))
+
+    def test_monthly_billing_handles_short_months(self):
+        booking = Booking.objects.create(
+            student=self.student,
+            accommodation=self.room,
+            start_date=date(2030, 1, 31),
+            end_date=date(2030, 5, 1),
+        )
+        agreement = Agreement.objects.create(
+            booking=booking,
+            rent_amount=Decimal("1000.00"),
+            billing_unit=BillingUnit.MONTH,
+        )
+        starts = [
+            i.period_start
+            for i in generate_invoices(
+                agreement, through_date=date(2030, 5, 1), actor=self.finance_officer
+            )
+        ]
+        # 31 Jan has no 31 Feb; the period starts clamp to the month end.
+        self.assertEqual(starts[0], date(2030, 1, 31))
+        self.assertEqual(starts[1], date(2030, 2, 28))
+        self.assertEqual(starts[2], date(2030, 3, 28))
+
+    def test_pro_rated_amounts_are_rounded_to_two_places(self):
+        booking = Booking.objects.create(
+            student=self.student,
+            accommodation=self.room,
+            start_date=date(2031, 1, 1),
+            end_date=date(2031, 1, 9),  # one week plus one day
+        )
+        agreement = Agreement.objects.create(
+            booking=booking,
+            rent_amount=Decimal("100.00"),
+            billing_unit=BillingUnit.WEEK,
+        )
+        invoices = generate_invoices(
+            agreement, through_date=date(2031, 2, 1), actor=self.finance_officer
+        )
+        # 1/7 of 100.00 is 14.2857...; stored to the penny, rounded half up.
+        self.assertEqual(invoice_total(invoices[1]), Decimal("14.29"))
+        self.assertEqual(invoices[1].lines.get().amount.as_tuple().exponent, -2)
+
+
+class InvoiceIdempotencyTests(FinanceViewFixtureMixin, TestCase):
+    """Finding F-07: repeated generation must not duplicate a period."""
+
+    def test_generating_twice_creates_nothing_the_second_time(self):
+        first = generate_invoices(
+            self.agreement, through_date=date(2026, 10, 15), actor=self.finance_officer
+        )
+        second = generate_invoices(
+            self.agreement, through_date=date(2026, 10, 15), actor=self.finance_officer
+        )
+        self.assertTrue(first)
+        self.assertEqual(second, [])
+        self.assertEqual(Invoice.objects.count(), len(first))
+
+    def test_extending_the_through_date_adds_only_the_new_periods(self):
+        first = generate_invoices(
+            self.agreement, through_date=date(2026, 9, 22), actor=self.finance_officer
+        )
+        second = generate_invoices(
+            self.agreement, through_date=date(2026, 10, 6), actor=self.finance_officer
+        )
+        self.assertEqual(len(first), 2)
+        self.assertEqual(len(second), 2)
+        starts = [i.period_start for i in second]
+        self.assertNotIn(first[0].period_start, starts)
+
+    def test_the_database_refuses_a_duplicate_live_period(self):
+        invoice = generate_invoices(
+            self.agreement, through_date=date(2026, 9, 15), actor=self.finance_officer
+        )[0]
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Invoice.objects.create(
+                    agreement=self.agreement,
+                    invoice_number="INV-CLASH",
+                    period_start=invoice.period_start,
+                    period_end=invoice.period_end,
+                    due_date=invoice.due_date,
+                )
+
+    def test_a_cancelled_period_can_be_regenerated(self):
+        invoice = generate_invoices(
+            self.agreement, through_date=date(2026, 9, 15), actor=self.finance_officer
+        )[0]
+        invoice.is_cancelled = True
+        invoice.save(update_fields=["is_cancelled"])
+
+        again = generate_invoices(
+            self.agreement, through_date=date(2026, 9, 15), actor=self.finance_officer
+        )
+        self.assertEqual(len(again), 1)
+        self.assertNotEqual(again[0].pk, invoice.pk)
+
+
+class AllocationServiceTests(FinanceViewFixtureMixin, TestCase):
+    def setUp(self):
+        self.invoices = generate_invoices(
+            self.agreement, through_date=date(2026, 10, 6), actor=self.finance_officer
+        )
+
+    def test_partial_allocation_leaves_both_sides_consistent(self):
+        invoice = self.invoices[0]
+        payment = self.make_payment(amount=Decimal("100.00"))
+        allocate_payment(payment, {invoice: Decimal("100.00")}, actor=self.finance_officer)
+
+        self.assertEqual(invoice_outstanding(invoice), Decimal("150.00"))
+        self.assertEqual(payment_unapplied(payment), ZERO)
+
+    def test_one_payment_spreads_across_several_invoices(self):
+        payment = self.make_payment(amount=Decimal("400.00"))
+        allocate_payment(
+            payment,
+            {self.invoices[0]: Decimal("250.00"), self.invoices[1]: Decimal("150.00")},
+            actor=self.finance_officer,
+        )
+        self.assertEqual(invoice_outstanding(self.invoices[0]), ZERO)
+        self.assertEqual(invoice_outstanding(self.invoices[1]), Decimal("100.00"))
+        self.assertEqual(payment_unapplied(payment), ZERO)
+
+    def test_overpaying_an_invoice_is_refused(self):
+        payment = self.make_payment(amount=Decimal("1000.00"))
+        with self.assertRaises(ValidationError):
+            allocate_payment(
+                payment, {self.invoices[0]: Decimal("300.00")}, actor=self.finance_officer
+            )
+        self.assertEqual(payment.allocations.count(), 0)
+
+    def test_allocating_more_than_the_payment_is_refused(self):
+        payment = self.make_payment(amount=Decimal("300.00"))
+        with self.assertRaises(ValidationError):
+            allocate_payment(
+                payment,
+                {
+                    self.invoices[0]: Decimal("250.00"),
+                    self.invoices[1]: Decimal("250.00"),
+                },
+                actor=self.finance_officer,
+            )
+        self.assertEqual(payment.allocations.count(), 0)
+
+    def test_a_rejected_multi_invoice_allocation_writes_nothing(self):
+        """Rollback: the valid half of a bad request must not survive."""
+        payment = self.make_payment(amount=Decimal("1000.00"))
+        with self.assertRaises(ValidationError):
+            allocate_payment(
+                payment,
+                {
+                    self.invoices[0]: Decimal("250.00"),  # fine on its own
+                    self.invoices[1]: Decimal("999.00"),  # exceeds the invoice
+                },
+                actor=self.finance_officer,
+            )
+        self.assertEqual(PaymentAllocation.objects.count(), 0)
+        self.assertEqual(invoice_outstanding(self.invoices[0]), Decimal("250.00"))
+
+    def test_allocation_to_another_students_invoice_is_refused(self):
+        _, _, rival_agreement = self.make_rival_agreement()
+        foreign = generate_invoices(
+            rival_agreement, through_date=date(2030, 9, 20), actor=self.finance_officer
+        )[0]
+        payment = self.make_payment(amount=Decimal("500.00"))
+
+        with self.assertRaises(ValidationError):
+            allocate_payment(payment, {foreign: Decimal("50.00")}, actor=self.finance_officer)
+        self.assertEqual(payment.allocations.count(), 0)
+
+    def test_a_cancelled_invoice_cannot_be_paid(self):
+        invoice = self.invoices[0]
+        invoice.is_cancelled = True
+        invoice.save(update_fields=["is_cancelled"])
+        payment = self.make_payment(amount=Decimal("250.00"))
+
+        with self.assertRaises(ValidationError):
+            allocate_payment(payment, {invoice: Decimal("250.00")}, actor=self.finance_officer)
+
+    def test_the_same_invoice_cannot_appear_twice_in_one_request(self):
+        payment = self.make_payment(amount=Decimal("500.00"))
+        with self.assertRaises(ValidationError):
+            allocate_payment(
+                payment,
+                [(self.invoices[0], Decimal("100.00")), (self.invoices[0], Decimal("50.00"))],
+                actor=self.finance_officer,
+            )
+        self.assertEqual(payment.allocations.count(), 0)
+
+
+class BalanceTests(FinanceViewFixtureMixin, TestCase):
+    def setUp(self):
+        self.invoices = generate_invoices(
+            self.agreement, through_date=date(2026, 10, 6), actor=self.finance_officer
+        )
+
+    def test_balance_is_billed_less_paid(self):
+        self.assertEqual(outstanding_balance(self.agreement), Decimal("1000.00"))
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.assertEqual(outstanding_balance(self.agreement), Decimal("750.00"))
+
+    def test_balance_by_student_matches_balance_by_agreement(self):
+        self.assertEqual(
+            outstanding_balance(self.student), outstanding_balance(self.agreement)
+        )
+
+    def test_cancelling_an_invoice_removes_it_from_the_balance(self):
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+        self.assertEqual(outstanding_balance(self.agreement), Decimal("750.00"))
+
+    def test_cancelling_a_payment_restores_the_balance_and_keeps_the_record(self):
+        """Reversal preserves history: the allocation row survives."""
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.assertEqual(outstanding_balance(self.agreement), Decimal("750.00"))
+
+        cancel_payment(payment, reason="Bank reversal", actor=self.finance_officer)
+
+        self.assertEqual(outstanding_balance(self.agreement), Decimal("1000.00"))
+        self.assertEqual(payment.allocations.count(), 1)
+        self.assertEqual(Payment.objects.count(), 1)
+
+    def test_cancelling_a_payment_requires_a_reason(self):
+        payment = self.make_payment()
+        with self.assertRaises(ValidationError):
+            cancel_payment(payment, reason="   ", actor=self.finance_officer)
+        payment.refresh_from_db()
+        self.assertIsNone(payment.cancelled_at)
+
+    def test_a_cancelled_payment_cannot_be_allocated(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        cancel_payment(payment, reason="Bounced", actor=self.finance_officer)
+        with self.assertRaises(ValidationError):
+            allocate_payment(
+                payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+            )
+
+    def test_a_freed_invoice_can_be_paid_again_after_a_reversal(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        cancel_payment(payment, reason="Bounced", actor=self.finance_officer)
+
+        replacement = self.make_payment(
+            amount=Decimal("250.00"), receipt_number="RCP-REPLACEMENT"
+        )
+        allocate_payment(
+            replacement, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.assertEqual(outstanding_balance(self.agreement), Decimal("750.00"))
+
+
+class DepositLedgerTests(FinanceViewFixtureMixin, TestCase):
+    def setUp(self):
+        self.deposit = self.make_deposit(amount_required=Decimal("500.00"))
+
+    def receive(self, amount="500.00"):
+        return record_deposit_receipt(
+            self.deposit,
+            amount=Decimal(amount),
+            received_on=date(2026, 9, 1),
+            actor=self.finance_officer,
+        )
+
+    def test_deduction_requires_a_reason_at_the_service_boundary(self):
+        self.receive()
+        with self.assertRaises(ValidationError):
+            deduct_from_deposit(
+                self.deposit,
+                reason="   ",
+                amount=Decimal("50.00"),
+                actor=self.finance_officer,
+            )
+        self.assertEqual(self.deposit.deductions.count(), 0)
+
+    def test_deductions_reduce_the_amount_held(self):
+        self.receive()
+        deduct_from_deposit(
+            self.deposit, reason="Cleaning", amount=Decimal("80.00"), actor=self.finance_officer
+        )
+        self.assertEqual(deposit_held(self.deposit), Decimal("420.00"))
+
+    def test_deducting_more_than_is_held_is_refused(self):
+        self.receive()
+        deduct_from_deposit(
+            self.deposit, reason="Damage", amount=Decimal("450.00"), actor=self.finance_officer
+        )
+        with self.assertRaises(ValidationError):
+            deduct_from_deposit(
+                self.deposit,
+                reason="More damage",
+                amount=Decimal("100.00"),
+                actor=self.finance_officer,
+            )
+        self.assertEqual(self.deposit.deductions.count(), 1)
+
+    def test_deducting_before_receipt_is_refused(self):
+        with self.assertRaises(ValidationError):
+            deduct_from_deposit(
+                self.deposit,
+                reason="Damage",
+                amount=Decimal("10.00"),
+                actor=self.finance_officer,
+            )
+
+    def test_refund_is_limited_to_what_remains_after_deductions(self):
+        self.receive()
+        deduct_from_deposit(
+            self.deposit, reason="Damage", amount=Decimal("120.00"), actor=self.finance_officer
+        )
+        with self.assertRaises(ValidationError):
+            refund_deposit(
+                self.deposit,
+                amount=Decimal("500.00"),
+                refunded_on=date(2027, 6, 20),
+                actor=self.finance_officer,
+            )
+
+        refund_deposit(
+            self.deposit,
+            amount=Decimal("380.00"),
+            refunded_on=date(2027, 6, 20),
+            actor=self.finance_officer,
+        )
+        self.deposit.refresh_from_db()
+        self.assertEqual(self.deposit.amount_refunded, Decimal("380.00"))
+        self.assertEqual(deposit_held(self.deposit), ZERO)
+
+    def test_refund_keeps_the_deduction_history(self):
+        self.receive()
+        deduct_from_deposit(
+            self.deposit, reason="Damage", amount=Decimal("120.00"), actor=self.finance_officer
+        )
+        refund_deposit(
+            self.deposit,
+            amount=Decimal("380.00"),
+            refunded_on=date(2027, 6, 20),
+            actor=self.finance_officer,
+        )
+        self.assertEqual(self.deposit.deductions.count(), 1)
+        self.assertEqual(deposit_deducted(self.deposit), Decimal("120.00"))
+
+    def test_a_refunded_deposit_is_closed_to_further_changes(self):
+        self.receive()
+        refund_deposit(
+            self.deposit,
+            amount=Decimal("500.00"),
+            refunded_on=date(2027, 6, 20),
+            actor=self.finance_officer,
+        )
+        with self.assertRaises(ValidationError):
+            deduct_from_deposit(
+                self.deposit,
+                reason="Late damage",
+                amount=Decimal("10.00"),
+                actor=self.finance_officer,
+            )
+        with self.assertRaises(ValidationError):
+            refund_deposit(
+                self.deposit,
+                amount=Decimal("1.00"),
+                refunded_on=date(2027, 6, 21),
+                actor=self.finance_officer,
+            )
+
+    def test_a_deposit_cannot_be_received_twice(self):
+        self.receive()
+        with self.assertRaises(ValidationError):
+            self.receive()
+
+    def test_deduction_cannot_cite_another_students_invoice(self):
+        self.receive()
+        _, _, rival_agreement = self.make_rival_agreement()
+        foreign = generate_invoices(
+            rival_agreement, through_date=date(2030, 9, 20), actor=self.finance_officer
+        )[0]
+        with self.assertRaises(ValidationError):
+            deduct_from_deposit(
+                self.deposit,
+                reason="Arrears",
+                amount=Decimal("50.00"),
+                actor=self.finance_officer,
+                invoice=foreign,
+            )
+
+    def test_a_refund_smaller_than_the_held_amount_is_refused(self):
+        """Raised in review: a short refund would strand the remainder.
+
+        There is one amount_refunded field, so accepting 100 of 500 would close
+        the deposit with 400 unreturnable.
+        """
+        self.receive()
+        with self.assertRaises(ValidationError):
+            refund_deposit(
+                self.deposit,
+                amount=Decimal("100.00"),
+                refunded_on=date(2027, 6, 20),
+                actor=self.finance_officer,
+            )
+        self.deposit.refresh_from_db()
+        self.assertIsNone(self.deposit.amount_refunded)
+        self.assertEqual(deposit_held(self.deposit), Decimal("500.00"))
+
+    def test_a_zero_refund_is_refused_while_funds_are_held(self):
+        self.receive()
+        with self.assertRaises(ValidationError):
+            refund_deposit(
+                self.deposit,
+                amount=ZERO,
+                refunded_on=date(2027, 6, 20),
+                actor=self.finance_officer,
+            )
+        self.deposit.refresh_from_db()
+        self.assertIsNone(self.deposit.amount_refunded)
+
+    def test_a_fully_deducted_deposit_closes_with_a_zero_refund(self):
+        self.receive()
+        deduct_from_deposit(
+            self.deposit,
+            reason="Damage",
+            amount=Decimal("500.00"),
+            actor=self.finance_officer,
+        )
+        refund_deposit(
+            self.deposit,
+            amount=ZERO,
+            refunded_on=date(2027, 6, 20),
+            actor=self.finance_officer,
+        )
+        self.deposit.refresh_from_db()
+        self.assertEqual(self.deposit.amount_refunded, ZERO)
+
+    def test_withholding_part_of_a_deposit_is_recorded_as_a_deduction(self):
+        """The supported route to returning only part of a deposit."""
+        self.receive()
+        deduct_from_deposit(
+            self.deposit,
+            reason="Unpaid rent",
+            amount=Decimal("100.00"),
+            actor=self.finance_officer,
+        )
+        refund_deposit(
+            self.deposit,
+            amount=Decimal("400.00"),
+            refunded_on=date(2027, 6, 20),
+            actor=self.finance_officer,
+        )
+        self.deposit.refresh_from_db()
+        self.assertEqual(self.deposit.amount_refunded, Decimal("400.00"))
+        self.assertEqual(deposit_deducted(self.deposit), Decimal("100.00"))
+        self.assertEqual(deposit_held(self.deposit), ZERO)
+
+
+class CancelledInvoiceReleasesFundsTests(FinanceViewFixtureMixin, TestCase):
+    """Raised in review: cancelling an allocated invoice must not trap money."""
+
+    def setUp(self):
+        self.invoices = generate_invoices(
+            self.agreement, through_date=date(2026, 10, 6), actor=self.finance_officer
+        )
+
+    def test_cancelling_an_invoice_frees_the_payment_it_absorbed(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.assertEqual(payment_unapplied(payment), ZERO)
+
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        self.assertEqual(payment_unapplied(payment), Decimal("250.00"))
+
+    def test_the_freed_amount_can_be_allocated_to_another_invoice(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        allocate_payment(
+            payment, {self.invoices[1]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.assertEqual(invoice_outstanding(self.invoices[1]), ZERO)
+        self.assertEqual(payment_unapplied(payment), ZERO)
+
+    def test_the_allocation_form_uses_freed_funds_after_invoice_cancellation(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        form = PaymentAllocationForm(
+            {"invoice": self.invoices[1].pk, "amount": "250.00"},
+            payment=payment,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_the_original_allocation_is_kept_for_the_audit_trail(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        self.assertEqual(payment.allocations.count(), 1)
+        self.assertEqual(
+            payment.allocations.get().invoice_id, self.invoices[0].pk
+        )
+
+    def test_balance_and_unapplied_funds_stay_consistent(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        # Three of four periods are still owed, and the money is free again.
+        self.assertEqual(outstanding_balance(self.agreement), Decimal("750.00"))
+        self.assertEqual(payment_unapplied(payment), Decimal("250.00"))
+
+
+class GenerationLockingTests(FinanceViewFixtureMixin, TestCase):
+    """Raised in review: the first run had no invoice rows to lock."""
+
+    def test_the_agreement_row_is_locked_before_periods_are_read(self):
+        with CaptureQueriesContext(connection) as queries:
+            generate_invoices(
+                self.agreement,
+                through_date=date(2026, 9, 22),
+                actor=self.finance_officer,
+            )
+        locking = [
+            q["sql"]
+            for q in queries
+            if "FOR UPDATE" in q["sql"] and "agreements_agreement" in q["sql"]
+        ]
+        self.assertTrue(
+            locking, "generate_invoices must lock the agreement row first"
         )

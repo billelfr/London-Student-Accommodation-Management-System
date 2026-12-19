@@ -20,7 +20,14 @@ class Invoice(models.Model):
             models.CheckConstraint(
                 condition=Q(period_end__gte=F("period_start")),
                 name="invoice_period_end_on_or_after_start",
-            )
+            ),
+            # Finding F-07: the idempotency key for generate_invoices. Scoped to
+            # live invoices so a cancelled period can be regenerated.
+            models.UniqueConstraint(
+                fields=("agreement", "period_start", "period_end"),
+                condition=Q(is_cancelled=False),
+                name="unique_live_invoice_period_per_agreement",
+            ),
         ]
 
     def __str__(self):
