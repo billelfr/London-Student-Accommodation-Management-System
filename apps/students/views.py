@@ -4,6 +4,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
 
 from apps.accounts.permissions import role_required
 
@@ -342,6 +343,7 @@ def application_edit(request, pk):
 
 @login_required
 @role_required("student")
+@require_POST
 def application_add_choice(request, pk):
     student = get_or_create_student_profile(request.user)
     application = get_object_or_404(Application, pk=pk, student=student)
@@ -361,6 +363,7 @@ def application_add_choice(request, pk):
 
 @login_required
 @role_required("student")
+@require_POST
 def application_remove_choice(request, pk, choice_pk):
     student = get_or_create_student_profile(request.user)
     application = get_object_or_404(Application, pk=pk, student=student)
@@ -377,6 +380,7 @@ def application_remove_choice(request, pk, choice_pk):
 
 @login_required
 @role_required("student")
+@require_POST
 def application_attach_guarantor(request, pk):
     student = get_or_create_student_profile(request.user)
     application = get_object_or_404(Application, pk=pk, student=student)
@@ -398,6 +402,7 @@ def application_attach_guarantor(request, pk):
 
 @login_required
 @role_required("student")
+@require_POST
 def application_upload_document(request, pk):
     student = get_or_create_student_profile(request.user)
     application = get_object_or_404(Application, pk=pk, student=student)
@@ -425,6 +430,7 @@ def application_upload_document(request, pk):
 
 @login_required
 @role_required("student")
+@require_POST
 def application_submit(request, pk):
     student = get_or_create_student_profile(request.user)
     application = get_object_or_404(Application, pk=pk, student=student)
@@ -440,6 +446,7 @@ def application_submit(request, pk):
 
 @login_required
 @role_required("student")
+@require_POST
 def application_withdraw(request, pk):
     student = get_or_create_student_profile(request.user)
     application = get_object_or_404(Application, pk=pk, student=student)
@@ -547,17 +554,23 @@ def staff_application_detail(request, pk):
 
 @login_required
 @role_required(*STAFF_ROLES)
+@require_POST
 def staff_review_document(request, pk):
     document = get_object_or_404(Document, pk=pk)
-    if request.method == "POST":
-        form = CheckStatusReviewForm(request.POST)
-        if form.is_valid():
+    form = CheckStatusReviewForm(request.POST)
+    if form.is_valid():
+        try:
             review_document(
                 document,
                 staff_user=request.user,
                 status=form.cleaned_data["status"],
             )
+        except ValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
+        else:
             messages.success(request, "Document status updated.")
+    else:
+        messages.error(request, "Please choose a valid review status.")
     if document.application_id:
         return redirect("students:staff_application_detail", pk=document.application_id)
     return redirect("students:staff_application_list")
@@ -565,16 +578,22 @@ def staff_review_document(request, pk):
 
 @login_required
 @role_required(*STAFF_ROLES)
+@require_POST
 def staff_review_guarantor(request, pk):
     link = get_object_or_404(ApplicationGuarantor, pk=pk)
-    if request.method == "POST":
-        form = CheckStatusReviewForm(request.POST)
-        if form.is_valid():
+    form = CheckStatusReviewForm(request.POST)
+    if form.is_valid():
+        try:
             review_application_guarantor(
                 link,
                 staff_user=request.user,
                 status=form.cleaned_data["status"],
                 note=form.cleaned_data["note"],
             )
+        except ValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
+        else:
             messages.success(request, "Guarantor check updated.")
+    else:
+        messages.error(request, "Please choose a valid review status.")
     return redirect("students:staff_application_detail", pk=link.application_id)
