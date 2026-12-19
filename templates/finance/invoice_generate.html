@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Generate invoices</h1>
+
+  <p>
+    Creates the rent invoices for an agreement from the start of the stay up to the
+    date you choose, using the agreement's rate and billing unit. Running it again
+    adds only the periods that are missing, so it is safe to repeat.
+  </p>
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Generate</button>
+    <a href="{% url 'finance:invoice_list' %}">Cancel</a>
+  </form>
+{% endblock %}

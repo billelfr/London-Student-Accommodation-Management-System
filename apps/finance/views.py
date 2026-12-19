@@ -2,7 +2,7 @@
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
+from django.core.exceptions import ValidationError
 from django.db.models import DecimalField, F, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
@@ -16,13 +16,25 @@ from .forms import (
     PAYMENT_METHOD_CHOICES,
     DepositDeductionForm,
     DepositForm,
+    DepositRefundForm,
+    DepositReceiptForm,
     InvoiceForm,
+    InvoiceGenerationForm,
     InvoiceLineForm,
     PaymentAllocationForm,
     PaymentCancelForm,
     PaymentForm,
 )
 from .models import Deposit, Invoice, InvoiceLine, Payment, PaymentAllocation
+from .services import (
+    allocate_payment,
+    cancel_payment,
+    deduct_from_deposit,
+    deposit_held,
+    generate_invoices,
+    record_deposit_receipt,
+    refund_deposit,
+)
 
 
 # Must match the names created by `manage.py seed_roles`; the tests seed through that
@@ -408,13 +420,19 @@ def payment_allocate(request, pk):
     if request.method == "POST":
         form = PaymentAllocationForm(request.POST, payment=payment)
         if form.is_valid():
-            with transaction.atomic():
-                allocation = form.save(commit=False)
-                allocation.payment = payment
-                allocation.save()
-            log_action(request.user, "payment_allocated", payment)
-            messages.success(request, "Payment allocated to invoice.")
-            return redirect("finance:payment_detail", pk=payment.pk)
+            # The form has already checked the same rules for field-level errors;
+            # the service is the authority, and takes row locks before it does.
+            try:
+                allocate_payment(
+                    payment,
+                    {form.cleaned_data["invoice"]: form.cleaned_data["amount"]},
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc.messages)
+            else:
+                messages.success(request, "Payment allocated to invoice.")
+                return redirect("finance:payment_detail", pk=payment.pk)
     else:
         form = PaymentAllocationForm(payment=payment)
 
@@ -442,14 +460,19 @@ def payment_cancel(request, pk):
     if request.method == "POST":
         form = PaymentCancelForm(request.POST)
         if form.is_valid():
-            payment.cancelled_at = timezone.now()
-            payment.cancel_reason = form.cleaned_data["cancel_reason"]
-            payment.save(update_fields=["cancelled_at", "cancel_reason"])
-            log_action(request.user, "payment_cancelled", payment)
-            messages.success(
-                request, f"Receipt {payment.receipt_number} cancelled."
-            )
-            return redirect("finance:payment_detail", pk=payment.pk)
+            try:
+                cancel_payment(
+                    payment,
+                    reason=form.cleaned_data["cancel_reason"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc.messages)
+            else:
+                messages.success(
+                    request, f"Receipt {payment.receipt_number} cancelled."
+                )
+                return redirect("finance:payment_detail", pk=payment.pk)
     else:
         form = PaymentCancelForm()
 
@@ -573,12 +596,20 @@ def deposit_add_deduction(request, pk):
     if request.method == "POST":
         form = DepositDeductionForm(request.POST, deposit=deposit)
         if form.is_valid():
-            deduction = form.save(commit=False)
-            deduction.deposit = deposit
-            deduction.save()
-            log_action(request.user, "deposit_deduction_added", deposit)
-            messages.success(request, "Deduction recorded.")
-            return redirect("finance:deposit_detail", pk=deposit.pk)
+            try:
+                deduct_from_deposit(
+                    deposit,
+                    reason=form.cleaned_data["reason"],
+                    amount=form.cleaned_data["amount"],
+                    actor=request.user,
+                    inspection_item=form.cleaned_data.get("inspection_item"),
+                    invoice=form.cleaned_data.get("invoice"),
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc.messages)
+            else:
+                messages.success(request, "Deduction recorded.")
+                return redirect("finance:deposit_detail", pk=deposit.pk)
 
         deducted = deposit.deductions.aggregate(total=Sum("amount"))[
             "total"
@@ -596,6 +627,102 @@ def deposit_add_deduction(request, pk):
             },
         )
     return redirect("finance:deposit_detail", pk=deposit.pk)
+
+
+@login_required
+@role_required(*FINANCE_ROLES)
+def deposit_receive(request, pk):
+    deposit = get_object_or_404(Deposit, pk=pk)
+    if request.method == "POST":
+        form = DepositReceiptForm(request.POST)
+        if form.is_valid():
+            try:
+                record_deposit_receipt(
+                    deposit,
+                    amount=form.cleaned_data["amount"],
+                    received_on=form.cleaned_data["received_on"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc.messages)
+            else:
+                messages.success(request, "Deposit receipt recorded.")
+                return redirect("finance:deposit_detail", pk=deposit.pk)
+    else:
+        form = DepositReceiptForm(
+            initial={
+                "amount": deposit.amount_required,
+                "received_on": timezone.localdate(),
+            }
+        )
+    return render(
+        request,
+        "finance/deposit_event_form.html",
+        {"deposit": deposit, "form": form, "title": "Record deposit receipt"},
+    )
+
+
+@login_required
+@role_required(*FINANCE_ROLES)
+def deposit_refund(request, pk):
+    deposit = get_object_or_404(Deposit, pk=pk)
+    if request.method == "POST":
+        form = DepositRefundForm(request.POST)
+        if form.is_valid():
+            try:
+                refund_deposit(
+                    deposit,
+                    amount=form.cleaned_data["amount"],
+                    refunded_on=form.cleaned_data["refunded_on"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc.messages)
+            else:
+                messages.success(request, "Deposit refund recorded.")
+                return redirect("finance:deposit_detail", pk=deposit.pk)
+    else:
+        form = DepositRefundForm(
+            initial={
+                "amount": deposit_held(deposit),
+                "refunded_on": timezone.localdate(),
+            }
+        )
+    return render(
+        request,
+        "finance/deposit_event_form.html",
+        {"deposit": deposit, "form": form, "title": "Refund deposit"},
+    )
+
+
+@login_required
+@role_required(*FINANCE_ROLES)
+def invoice_generate(request):
+    """Run the billing schedule for one agreement, up to a chosen date."""
+    if request.method == "POST":
+        form = InvoiceGenerationForm(request.POST)
+        if form.is_valid():
+            try:
+                created = generate_invoices(
+                    form.cleaned_data["agreement"],
+                    through_date=form.cleaned_data["through_date"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc.messages)
+            else:
+                if created:
+                    messages.success(
+                        request, f"{len(created)} invoice(s) generated."
+                    )
+                else:
+                    messages.info(
+                        request, "Every period up to that date is already invoiced."
+                    )
+                return redirect("finance:invoice_list")
+    else:
+        form = InvoiceGenerationForm(initial={"through_date": timezone.localdate()})
+    return render(request, "finance/invoice_generate.html", {"form": form})
 
 
 # --------------------------------------------------------------------------- #

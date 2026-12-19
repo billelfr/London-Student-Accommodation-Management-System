@@ -15,7 +15,14 @@
     <tr><th>Refunded</th><td>{{ deposit.amount_refunded|default:"Not refunded" }} {% if deposit.refunded_on %}on {{ deposit.refunded_on }}{% endif %}</td></tr>
   </table>
 
-  <p><a href="{% url 'finance:deposit_edit' deposit.pk %}">Edit deposit</a></p>
+  <p>
+    <a href="{% url 'finance:deposit_edit' deposit.pk %}">Edit deposit</a>
+    {% if not deposit.amount_received %}
+      &middot; <a href="{% url 'finance:deposit_receive' deposit.pk %}">Record receipt</a>
+    {% elif not deposit.amount_refunded %}
+      &middot; <a href="{% url 'finance:deposit_refund' deposit.pk %}">Refund</a>
+    {% endif %}
+  </p>
 
   <h2>Deductions</h2>
   {% if deductions %}

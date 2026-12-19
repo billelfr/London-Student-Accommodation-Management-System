@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>{{ title }}</h1>
+
+  <p>
+    {{ deposit.booking.student.user.get_full_name|default:deposit.booking.student.user.email }}
+    &mdash; {{ deposit.booking.accommodation }}
+  </p>
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Save</button>
+    <a href="{% url 'finance:deposit_detail' deposit.pk %}">Cancel</a>
+  </form>
+{% endblock %}
