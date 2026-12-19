@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Report a problem</h1>
+
+  <p>
+    Tell us where the problem is and what is wrong. Choose either your room or a
+    shared facility.
+  </p>
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Submit request</button>
+    <a href="{% url 'operations:my_requests' %}">Cancel</a>
+  </form>
+{% endblock %}

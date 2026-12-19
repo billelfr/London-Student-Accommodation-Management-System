@@ -9,11 +9,17 @@ Constraint violations are database-level, so each is wrapped in its own
 ``transaction.atomic`` block. Run on PostgreSQL, not SQLite.
 """
 
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
 
+from apps.accounts.models import Role
 from apps.properties.models import (
     Accommodation,
     AccommodationType,
@@ -268,6 +274,13 @@ class OperationsDeletionPolicyTests(OperationsFixtureMixin, TestCase):
 
 
 class FavouriteKeyIntegrityTests(TestCase):
+    """Regression cover for finding O-11.
+
+    Migration 0003 left the table with no key at all; migration 0005 restored the
+    composite primary key, so this now asserts live behaviour rather than an
+    expected failure.
+    """
+
     def test_duplicate_feature_key_for_one_user_is_rejected(self):
         user = User.objects.create_user(
             email="favourite_owner@example.com", password="StrongPass123!"
@@ -336,3 +349,424 @@ class MessagingAndAuditRetentionTests(TestCase):
         )
         self.assertEqual(entry.entity_id, 99)
         self.assertIsNone(entry.user)
+
+
+# =========================================================================== #
+# Task P2-04 — CRUD, permissions and filters
+# =========================================================================== #
+
+
+class OperationsViewFixtureMixin(OperationsFixtureMixin):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        # Seed through the real command rather than inventing names: if the roles
+        # the views check ever drift from `seed_roles`, these lookups fail loudly.
+        call_command("seed_roles")
+        cls.manager_role = Role.objects.get(name="residence_manager")
+        cls.manager = User.objects.create_user(
+            email="res_manager@example.com",
+            password="StrongPass123!",
+            role=cls.manager_role,
+        )
+        cls.technician_role = Role.objects.get(name="maintenance")
+        cls.technician = User.objects.create_user(
+            email="plumber@example.com",
+            password="StrongPass123!",
+            role=cls.technician_role,
+        )
+        cls.finance_role = Role.objects.get(name="finance")
+        cls.finance_officer = User.objects.create_user(
+            email="ops_finance@example.com",
+            password="StrongPass123!",
+            role=cls.finance_role,
+        )
+        cls.facility = Facility.objects.create(name="Study room")
+        cls.shared = SharedFacility.objects.create(
+            residence=cls.residence, facility=cls.facility, name="Second floor study"
+        )
+
+
+class StudentRequestTests(OperationsViewFixtureMixin, TestCase):
+    def setUp(self):
+        self.client.force_login(self.student.user)
+
+    def _payload(self, **overrides):
+        payload = {
+            "residence": self.residence.pk,
+            "accommodation": self.room.pk,
+            "shared_facility": "",
+            "category": self.category.pk,
+            "description": "The radiator is cold.",
+            "urgency": UrgencyLevel.HIGH,
+            "photo_path": "",
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_student_reports_a_problem_and_gets_a_request_number(self):
+        response = self.client.post(
+            reverse("operations:request_create"), self._payload()
+        )
+        self.assertRedirects(response, reverse("operations:my_requests"))
+        created = MaintenanceRequest.objects.get()
+        self.assertEqual(created.student, self.student)
+        self.assertTrue(created.request_number.startswith("MR-"))
+        self.assertEqual(created.status, RequestStatus.NEW)
+
+    def test_request_must_name_exactly_one_location(self):
+        """Mitigation for finding O-01 while the database constraint is pending."""
+        neither = self.client.post(
+            reverse("operations:request_create"),
+            self._payload(accommodation="", shared_facility=""),
+        )
+        self.assertContains(neither, "Say where the problem is")
+
+        both = self.client.post(
+            reverse("operations:request_create"),
+            self._payload(shared_facility=self.shared.pk),
+        )
+        self.assertContains(both, "not both")
+        self.assertEqual(MaintenanceRequest.objects.count(), 0)
+
+    def test_location_must_belong_to_the_chosen_residence(self):
+        other_residence = Residence.objects.create(
+            code="OPS9",
+            name="Tower Hamlets House",
+            address="1 Tower Way",
+            borough="Tower Hamlets",
+            postcode="E1 1AA",
+        )
+        response = self.client.post(
+            reverse("operations:request_create"),
+            self._payload(residence=other_residence.pk),
+        )
+        self.assertContains(response, "not in the selected residence")
+        self.assertEqual(MaintenanceRequest.objects.count(), 0)
+
+    def test_students_only_see_their_own_requests(self):
+        mine = self.make_request(request_number="MR-MINE")
+        other_student = register_student(
+            email="ops_other@example.com",
+            password="StrongPass123!",
+            first_name="Lena",
+            last_name="Fox",
+        )
+        self.make_request(request_number="MR-THEIRS", student=other_student)
+
+        page = self.client.get(reverse("operations:my_requests"))
+        self.assertContains(page, "MR-MINE")
+        self.assertNotContains(page, "MR-THEIRS")
+
+        self.assertEqual(
+            self.client.get(
+                reverse("operations:my_request_detail", args=[mine.pk])
+            ).status_code,
+            200,
+        )
+
+    def test_student_cannot_open_another_students_request(self):
+        other_student = register_student(
+            email="ops_other2@example.com",
+            password="StrongPass123!",
+            first_name="Sam",
+            last_name="Ali",
+        )
+        theirs = self.make_request(student=other_student)
+        self.assertEqual(
+            self.client.get(
+                reverse("operations:my_request_detail", args=[theirs.pk])
+            ).status_code,
+            404,
+        )
+
+
+class StaffRequestTests(OperationsViewFixtureMixin, TestCase):
+    def setUp(self):
+        self.client.force_login(self.manager)
+
+    def test_triage_updates_category_urgency_and_status(self):
+        maintenance_request = self.make_request()
+        self.client.post(
+            reverse("operations:request_triage", args=[maintenance_request.pk]),
+            {
+                "category": self.category.pk,
+                "urgency": UrgencyLevel.EMERGENCY,
+                "status": RequestStatus.SCHEDULED,
+                "description": maintenance_request.description,
+            },
+        )
+        maintenance_request.refresh_from_db()
+        self.assertEqual(maintenance_request.urgency, UrgencyLevel.EMERGENCY)
+        self.assertEqual(maintenance_request.status, RequestStatus.SCHEDULED)
+
+    def test_marking_resolved_stamps_the_resolution_time(self):
+        maintenance_request = self.make_request()
+        self.client.post(
+            reverse("operations:request_triage", args=[maintenance_request.pk]),
+            {
+                "category": self.category.pk,
+                "urgency": maintenance_request.urgency,
+                "status": RequestStatus.RESOLVED,
+                "description": maintenance_request.description,
+            },
+        )
+        maintenance_request.refresh_from_db()
+        self.assertIsNotNone(maintenance_request.resolved_at)
+
+    def test_work_order_can_be_raised_and_edited(self):
+        maintenance_request = self.make_request()
+        self.client.post(
+            reverse("operations:work_order_create", args=[maintenance_request.pk]),
+            {
+                "technician": self.technician.pk,
+                "external_provider": "",
+                "scheduled_at": "",
+                "diagnosis": "Air in the system",
+                "work_done": "",
+                "duration_minutes": "",
+                "observations": "",
+            },
+        )
+        work_order = maintenance_request.work_orders.get()
+        self.assertEqual(work_order.technician, self.technician)
+
+        self.client.post(
+            reverse(
+                "operations:work_order_edit",
+                args=[maintenance_request.pk, work_order.pk],
+            ),
+            {
+                "technician": self.technician.pk,
+                "external_provider": "",
+                "scheduled_at": "",
+                "diagnosis": "Air in the system",
+                "work_done": "Bled the radiator",
+                "duration_minutes": "30",
+                "observations": "",
+            },
+        )
+        work_order.refresh_from_db()
+        self.assertEqual(work_order.work_done, "Bled the radiator")
+        self.assertEqual(work_order.duration_minutes, 30)
+
+    def test_work_cannot_go_to_a_technician_and_a_provider_at_once(self):
+        maintenance_request = self.make_request()
+        response = self.client.post(
+            reverse("operations:work_order_create", args=[maintenance_request.pk]),
+            {
+                "technician": self.technician.pk,
+                "external_provider": "Acme Plumbing",
+                "scheduled_at": "",
+                "diagnosis": "",
+                "work_done": "",
+                "duration_minutes": "",
+                "observations": "",
+            },
+        )
+        self.assertContains(response, "not both")
+        self.assertEqual(maintenance_request.work_orders.count(), 0)
+
+    def test_work_order_edit_rejects_an_unrelated_request(self):
+        first = self.make_request()
+        second = self.make_request()
+        work_order = WorkOrder.objects.create(request=first)
+        self.assertEqual(
+            self.client.get(
+                reverse(
+                    "operations:work_order_edit", args=[second.pk, work_order.pk]
+                )
+            ).status_code,
+            404,
+        )
+
+
+class RequestFilterTests(OperationsViewFixtureMixin, TestCase):
+    def setUp(self):
+        self.client.force_login(self.manager)
+        self.url = reverse("operations:request_list")
+
+    def test_filters_by_urgency_status_and_category(self):
+        self.make_request(request_number="MR-LOW", urgency=UrgencyLevel.LOW)
+        self.make_request(
+            request_number="MR-EMERGENCY", urgency=UrgencyLevel.EMERGENCY
+        )
+
+        page = self.client.get(self.url, {"urgency": UrgencyLevel.EMERGENCY})
+        self.assertContains(page, "MR-EMERGENCY")
+        self.assertNotContains(page, "MR-LOW")
+
+        self.make_request(request_number="MR-CLOSED", status=RequestStatus.CLOSED)
+        closed = self.client.get(self.url, {"status": RequestStatus.CLOSED})
+        self.assertContains(closed, "MR-CLOSED")
+        self.assertNotContains(closed, "MR-LOW")
+
+        other_category = IncidentCategory.objects.create(
+            name="Electrical", target_hours=24
+        )
+        self.make_request(request_number="MR-ELEC", category=other_category)
+        electrical = self.client.get(self.url, {"category": other_category.pk})
+        self.assertContains(electrical, "MR-ELEC")
+        self.assertNotContains(electrical, "MR-LOW")
+
+    def test_open_and_unassigned_states(self):
+        open_request = self.make_request(request_number="MR-OPEN")
+        self.make_request(request_number="MR-DONE", status=RequestStatus.CLOSED)
+        assigned = self.make_request(request_number="MR-ASSIGNED")
+        WorkOrder.objects.create(request=assigned, technician=self.technician)
+
+        open_page = self.client.get(self.url, {"state": "open"})
+        self.assertContains(open_page, "MR-OPEN")
+        self.assertNotContains(open_page, "MR-DONE")
+
+        unassigned = self.client.get(self.url, {"state": "unassigned"})
+        self.assertContains(unassigned, "MR-OPEN")
+        self.assertNotContains(unassigned, "MR-ASSIGNED")
+
+        by_technician = self.client.get(self.url, {"technician": self.technician.pk})
+        self.assertContains(by_technician, "MR-ASSIGNED")
+        self.assertNotContains(by_technician, "MR-OPEN")
+        self.assertTrue(open_request.pk)
+
+    def test_overdue_state_uses_the_category_target_hours(self):
+        """Finding O-06: the deadline is created_at + IncidentCategory.target_hours."""
+        fresh = self.make_request(request_number="MR-FRESH")
+        stale = self.make_request(request_number="MR-STALE")
+        # target_hours is 48 on the fixture category.
+        MaintenanceRequest.objects.filter(pk=stale.pk).update(
+            created_at=timezone.now() - timedelta(hours=72)
+        )
+
+        page = self.client.get(self.url, {"state": "overdue"})
+        self.assertContains(page, "MR-STALE")
+        self.assertNotContains(page, "MR-FRESH")
+        self.assertTrue(fresh.pk)
+
+    def test_search_matches_number_student_and_room(self):
+        self.make_request(request_number="MR-FINDME")
+        self.assertContains(self.client.get(self.url, {"q": "FINDME"}), "MR-FINDME")
+        self.assertContains(self.client.get(self.url, {"q": "Omar"}), "MR-FINDME")
+        self.assertContains(
+            self.client.get(self.url, {"q": "OPS1-C-301"}), "MR-FINDME"
+        )
+        self.assertNotContains(self.client.get(self.url, {"q": "zzz"}), "MR-FINDME")
+
+
+class ComplaintViewTests(OperationsViewFixtureMixin, TestCase):
+    def test_student_raises_a_complaint(self):
+        self.client.force_login(self.student.user)
+        response = self.client.post(
+            reverse("operations:complaint_create"),
+            {
+                "residence": self.residence.pk,
+                "type": self.complaint_type.pk,
+                "description": "Noise from the corridor every night.",
+            },
+        )
+        self.assertRedirects(response, reverse("operations:my_complaints"))
+        complaint = Complaint.objects.get()
+        self.assertEqual(complaint.student, self.student)
+        self.assertEqual(complaint.status, RequestStatus.NEW)
+
+    def test_students_only_see_their_own_complaints(self):
+        self.make_complaint(description="Mine about the lift")
+        other_student = register_student(
+            email="ops_complainer@example.com",
+            password="StrongPass123!",
+            first_name="Ruth",
+            last_name="Vance",
+        )
+        self.make_complaint(
+            student=other_student, description="Theirs about the bins"
+        )
+
+        self.client.force_login(self.student.user)
+        page = self.client.get(reverse("operations:my_complaints"))
+        self.assertContains(page, "Mine about the lift")
+        self.assertNotContains(page, "Theirs about the bins")
+
+    def test_resolving_requires_a_response_and_records_the_handler(self):
+        complaint = self.make_complaint()
+        self.client.force_login(self.manager)
+        url = reverse("operations:complaint_detail", args=[complaint.pk])
+
+        refused = self.client.post(
+            url, {"status": RequestStatus.RESOLVED, "response": ""}
+        )
+        self.assertContains(refused, "Write a response")
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, RequestStatus.NEW)
+
+        self.client.post(
+            url,
+            {"status": RequestStatus.RESOLVED, "response": "Quiet hours enforced."},
+        )
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, RequestStatus.RESOLVED)
+        self.assertEqual(complaint.handled_by, self.manager)
+        self.assertIsNotNone(complaint.resolved_at)
+
+    def test_complaints_filter_by_status_and_type(self):
+        self.client.force_login(self.manager)
+        self.make_complaint(description="Open complaint")
+        self.make_complaint(
+            description="Closed complaint", status=RequestStatus.CLOSED
+        )
+
+        page = self.client.get(
+            reverse("operations:complaint_list"), {"status": RequestStatus.CLOSED}
+        )
+        self.assertContains(page, "Closed complaint")
+        self.assertNotContains(page, "Open complaint")
+
+
+class OperationsPermissionTests(OperationsViewFixtureMixin, TestCase):
+    MAINTENANCE_URLS = ("operations:request_list",)
+    COMPLAINT_URLS = ("operations:complaint_list",)
+    STUDENT_URLS = (
+        "operations:my_requests",
+        "operations:request_create",
+        "operations:my_complaints",
+        "operations:complaint_create",
+    )
+
+    def test_anonymous_users_are_redirected_to_login(self):
+        for name in self.MAINTENANCE_URLS + self.COMPLAINT_URLS + self.STUDENT_URLS:
+            with self.subTest(name=name):
+                response = self.client.get(reverse(name))
+                self.assertEqual(response.status_code, 302)
+                self.assertIn("/login", response.url)
+
+    def test_students_cannot_reach_staff_pages(self):
+        self.client.force_login(self.student.user)
+        for name in self.MAINTENANCE_URLS + self.COMPLAINT_URLS:
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 403)
+
+    def test_technicians_handle_maintenance_but_not_complaints(self):
+        """Role separation: complaints are a residence-management matter."""
+        self.client.force_login(self.technician)
+        self.assertEqual(
+            self.client.get(reverse("operations:request_list")).status_code, 200
+        )
+        self.assertEqual(
+            self.client.get(reverse("operations:complaint_list")).status_code, 403
+        )
+
+    def test_finance_officers_have_no_access_to_operations(self):
+        self.client.force_login(self.finance_officer)
+        for name in self.MAINTENANCE_URLS + self.COMPLAINT_URLS:
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 403)
+
+    def test_residence_managers_reach_both(self):
+        self.client.force_login(self.manager)
+        for name in self.MAINTENANCE_URLS + self.COMPLAINT_URLS:
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+
+    def test_staff_cannot_use_the_student_pages(self):
+        self.client.force_login(self.manager)
+        for name in self.STUDENT_URLS:
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 403)

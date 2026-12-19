@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>My complaints</h1>
+
+  <p><a href="{% url 'operations:complaint_create' %}">Raise a complaint</a></p>
+
+  {% if complaints %}
+    <table>
+      <thead>
+        <tr><th>#</th><th>Residence</th><th>Type</th><th>Summary</th><th>Status</th><th>Raised</th><th>Response</th></tr>
+      </thead>
+      <tbody>
+        {% for complaint in complaints %}
+          <tr>
+            <td>{{ complaint.pk }}</td>
+            <td>{{ complaint.residence.name }}</td>
+            <td>{{ complaint.type.name }}</td>
+            <td>{{ complaint.description|truncatewords:10 }}</td>
+            <td>{{ complaint.get_status_display }}</td>
+            <td>{{ complaint.created_at|date:"Y-m-d" }}</td>
+            <td>{{ complaint.response|default:"Awaiting a response" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>You have not raised any complaints.</p>
+  {% endif %}
+
+  <p><a href="{% url 'operations:my_requests' %}">My maintenance requests</a></p>
+{% endblock %}

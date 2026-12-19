@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Security deposits</h1>
+
+  <form method="get">
+    <input type="text" name="q" value="{{ query }}" placeholder="Student or room code...">
+    <select name="state">
+      <option value="">All states</option>
+      {% for value, label in states %}
+        <option value="{{ value }}" {% if selected_state == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+    <a href="{% url 'finance:deposit_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+
+  <p><a href="{% url 'finance:deposit_create' %}">Record a deposit</a></p>
+
+  {% if deposits %}
+    <table>
+      <thead>
+        <tr>
+          <th>Student</th>
+          <th>Accommodation</th>
+          <th>Required</th>
+          <th>Received</th>
+          <th>Deducted</th>
+          <th>Refunded</th>
+          <th>State</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for deposit in deposits %}
+          <tr>
+            <td><a href="{% url 'finance:deposit_detail' deposit.pk %}">{{ deposit.booking.student.user.get_full_name|default:deposit.booking.student.user.email }}</a></td>
+            <td>{{ deposit.booking.accommodation.code }}</td>
+            <td>{{ deposit.amount_required }}</td>
+            <td>{{ deposit.amount_received|default:"-" }}</td>
+            <td>{{ deposit.deducted }}</td>
+            <td>{{ deposit.amount_refunded|default:"-" }}</td>
+            <td>
+              {% if deposit.amount_refunded is not None %}
+                Refunded
+              {% elif deposit.amount_received is not None %}
+                Held
+              {% else %}
+                Awaiting receipt
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No deposits found.</p>
+  {% endif %}
+{% endblock %}

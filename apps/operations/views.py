@@ -1,0 +1,444 @@
+from datetime import timedelta
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.db.models import (
+    DateTimeField,
+    DurationField,
+    ExpressionWrapper,
+    F,
+    Q,
+    Value,
+)
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+
+from apps.accounts.permissions import role_required
+from apps.accounts.services import log_action
+from apps.students.services import get_or_create_student_profile
+
+from .forms import (
+    ComplaintForm,
+    ComplaintResponseForm,
+    MaintenanceRequestForm,
+    MaintenanceTriageForm,
+    WorkOrderForm,
+    request_number,
+)
+from .models import (
+    Complaint,
+    ComplaintType,
+    IncidentCategory,
+    MaintenanceRequest,
+    RequestStatus,
+    UrgencyLevel,
+    WorkOrder,
+)
+
+
+# Must match the names created by `manage.py seed_roles`. The maintenance role
+# deliberately has no access to complaints; those are a residence-management matter.
+MAINTENANCE_ROLES = ("maintenance", "residence_manager", "manager")
+COMPLAINT_ROLES = ("residence_manager", "manager")
+
+OPEN_STATUSES = (
+    RequestStatus.NEW,
+    RequestStatus.TO_ASSESS,
+    RequestStatus.SCHEDULED,
+    RequestStatus.IN_PROGRESS,
+    RequestStatus.WAITING,
+)
+
+
+def requests_with_deadline():
+    """Annotates each request with the target-hours deadline from its category.
+
+    `IncidentCategory.target_hours` is the only service-level input in the schema
+    (finding O-06), so "overdue" means an open request past created_at + target_hours.
+    """
+    target = ExpressionWrapper(
+        F("category__target_hours")
+        * Value(timedelta(hours=1), output_field=DurationField()),
+        output_field=DurationField(),
+    )
+    return MaintenanceRequest.objects.annotate(
+        deadline=ExpressionWrapper(
+            F("created_at") + target, output_field=DateTimeField()
+        )
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Maintenance requests — student
+# --------------------------------------------------------------------------- #
+
+
+@login_required
+@role_required("student")
+def my_requests(request):
+    student = get_or_create_student_profile(request.user)
+    requests = (
+        requests_with_deadline()
+        .filter(student=student)
+        .select_related("residence", "accommodation", "shared_facility", "category")
+        .order_by("-created_at")
+    )
+    return render(
+        request,
+        "operations/my_requests.html",
+        {"requests": requests, "now": timezone.now()},
+    )
+
+
+@login_required
+@role_required("student")
+def request_create(request):
+    student = get_or_create_student_profile(request.user)
+    if request.method == "POST":
+        form = MaintenanceRequestForm(request.POST)
+        if form.is_valid():
+            maintenance_request = form.save(commit=False)
+            maintenance_request.student = student
+            maintenance_request.request_number = request_number()
+            maintenance_request.save()
+            log_action(request.user, "maintenance_request_created", maintenance_request)
+            messages.success(
+                request,
+                f"Request {maintenance_request.request_number} submitted.",
+            )
+            return redirect("operations:my_requests")
+    else:
+        form = MaintenanceRequestForm()
+    return render(request, "operations/request_form.html", {"form": form})
+
+
+@login_required
+@role_required("student")
+def my_request_detail(request, pk):
+    student = get_or_create_student_profile(request.user)
+    maintenance_request = get_object_or_404(
+        requests_with_deadline().select_related(
+            "residence", "accommodation", "shared_facility", "category"
+        ),
+        pk=pk,
+        student=student,
+    )
+    return render(
+        request,
+        "operations/my_request_detail.html",
+        {"request_obj": maintenance_request, "now": timezone.now()},
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Maintenance requests — staff
+# --------------------------------------------------------------------------- #
+
+
+@login_required
+@role_required(*MAINTENANCE_ROLES)
+def request_list(request):
+    query = request.GET.get("q", "").strip()
+    residence = request.GET.get("residence", "").strip()
+    category = request.GET.get("category", "").strip()
+    urgency = request.GET.get("urgency", "").strip()
+    status = request.GET.get("status", "").strip()
+    technician = request.GET.get("technician", "").strip()
+    state = request.GET.get("state", "").strip()
+
+    now = timezone.now()
+    requests = (
+        requests_with_deadline()
+        .select_related(
+            "student__user", "residence", "accommodation", "category"
+        )
+        .order_by("-created_at")
+    )
+
+    if query:
+        requests = requests.filter(
+            Q(request_number__icontains=query)
+            | Q(description__icontains=query)
+            | Q(student__user__first_name__icontains=query)
+            | Q(student__user__last_name__icontains=query)
+            | Q(student__user__email__icontains=query)
+            | Q(accommodation__code__icontains=query)
+        )
+    if residence:
+        requests = requests.filter(residence_id=residence)
+    if category:
+        requests = requests.filter(category_id=category)
+    if urgency in UrgencyLevel.values:
+        requests = requests.filter(urgency=urgency)
+    if status in RequestStatus.values:
+        requests = requests.filter(status=status)
+    if technician:
+        requests = requests.filter(work_orders__technician_id=technician).distinct()
+    if state == "open":
+        requests = requests.filter(status__in=OPEN_STATUSES)
+    elif state == "overdue":
+        requests = requests.filter(status__in=OPEN_STATUSES, deadline__lt=now)
+    elif state == "unassigned":
+        requests = requests.filter(status__in=OPEN_STATUSES, work_orders__isnull=True)
+
+    return render(
+        request,
+        "operations/request_list.html",
+        {
+            "requests": requests,
+            "now": now,
+            "query": query,
+            "selected_residence": residence,
+            "selected_category": category,
+            "selected_urgency": urgency,
+            "selected_status": status,
+            "selected_technician": technician,
+            "selected_state": state,
+            "residences": _residence_choices(),
+            "categories": IncidentCategory.objects.order_by("name"),
+            "urgencies": UrgencyLevel.choices,
+            "statuses": RequestStatus.choices,
+            "technicians": _technician_choices(),
+            "states": (
+                ("open", "Open"),
+                ("overdue", "Past target time"),
+                ("unassigned", "No work order yet"),
+            ),
+        },
+    )
+
+
+def _residence_choices():
+    from apps.properties.models import Residence
+
+    return Residence.objects.order_by("name").values_list("id", "name")
+
+
+def _technician_choices():
+    from django.contrib.auth import get_user_model
+
+    from .forms import TECHNICIAN_ROLE
+
+    return (
+        get_user_model()
+        .objects.filter(role__name=TECHNICIAN_ROLE)
+        .order_by("email")
+        .values_list("id", "email")
+    )
+
+
+@login_required
+@role_required(*MAINTENANCE_ROLES)
+def request_detail(request, pk):
+    maintenance_request = get_object_or_404(
+        requests_with_deadline().select_related(
+            "student__user",
+            "residence",
+            "accommodation",
+            "shared_facility",
+            "category",
+        ),
+        pk=pk,
+    )
+    return render(
+        request,
+        "operations/request_detail.html",
+        {
+            "request_obj": maintenance_request,
+            "work_orders": maintenance_request.work_orders.select_related(
+                "technician"
+            ).order_by("id"),
+            "triage_form": MaintenanceTriageForm(instance=maintenance_request),
+            "now": timezone.now(),
+        },
+    )
+
+
+@login_required
+@role_required(*MAINTENANCE_ROLES)
+def request_triage(request, pk):
+    maintenance_request = get_object_or_404(MaintenanceRequest, pk=pk)
+    if request.method == "POST":
+        form = MaintenanceTriageForm(request.POST, instance=maintenance_request)
+        if form.is_valid():
+            updated = form.save(commit=False)
+            if updated.status == RequestStatus.RESOLVED and updated.resolved_at is None:
+                updated.resolved_at = timezone.now()
+            updated.save()
+            log_action(request.user, "maintenance_request_updated", updated)
+            messages.success(request, "Request updated.")
+            return redirect("operations:request_detail", pk=maintenance_request.pk)
+
+        return render(
+            request,
+            "operations/request_detail.html",
+            {
+                "request_obj": maintenance_request,
+                "work_orders": maintenance_request.work_orders.select_related(
+                    "technician"
+                ).order_by("id"),
+                "triage_form": form,
+                "now": timezone.now(),
+            },
+        )
+    return redirect("operations:request_detail", pk=maintenance_request.pk)
+
+
+@login_required
+@role_required(*MAINTENANCE_ROLES)
+def work_order_create(request, pk):
+    maintenance_request = get_object_or_404(MaintenanceRequest, pk=pk)
+    if request.method == "POST":
+        form = WorkOrderForm(request.POST)
+        if form.is_valid():
+            work_order = form.save(commit=False)
+            work_order.request = maintenance_request
+            work_order.save()
+            log_action(request.user, "work_order_created", work_order)
+            messages.success(request, "Work order created.")
+            return redirect("operations:request_detail", pk=maintenance_request.pk)
+    else:
+        form = WorkOrderForm()
+    return render(
+        request,
+        "operations/work_order_form.html",
+        {"form": form, "request_obj": maintenance_request, "work_order": None},
+    )
+
+
+@login_required
+@role_required(*MAINTENANCE_ROLES)
+def work_order_edit(request, pk, work_order_pk):
+    maintenance_request = get_object_or_404(MaintenanceRequest, pk=pk)
+    work_order = get_object_or_404(
+        WorkOrder, pk=work_order_pk, request=maintenance_request
+    )
+    if request.method == "POST":
+        form = WorkOrderForm(request.POST, instance=work_order)
+        if form.is_valid():
+            form.save()
+            log_action(request.user, "work_order_updated", work_order)
+            messages.success(request, "Work order updated.")
+            return redirect("operations:request_detail", pk=maintenance_request.pk)
+    else:
+        form = WorkOrderForm(instance=work_order)
+    return render(
+        request,
+        "operations/work_order_form.html",
+        {
+            "form": form,
+            "request_obj": maintenance_request,
+            "work_order": work_order,
+        },
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Complaints
+# --------------------------------------------------------------------------- #
+
+
+@login_required
+@role_required("student")
+def my_complaints(request):
+    student = get_or_create_student_profile(request.user)
+    complaints = (
+        student.complaints.select_related("residence", "type")
+        .order_by("-created_at")
+    )
+    return render(
+        request, "operations/my_complaints.html", {"complaints": complaints}
+    )
+
+
+@login_required
+@role_required("student")
+def complaint_create(request):
+    student = get_or_create_student_profile(request.user)
+    if request.method == "POST":
+        form = ComplaintForm(request.POST)
+        if form.is_valid():
+            complaint = form.save(commit=False)
+            complaint.student = student
+            complaint.save()
+            log_action(request.user, "complaint_created", complaint)
+            messages.success(request, "Complaint submitted.")
+            return redirect("operations:my_complaints")
+    else:
+        form = ComplaintForm()
+    return render(request, "operations/complaint_form.html", {"form": form})
+
+
+@login_required
+@role_required(*COMPLAINT_ROLES)
+def complaint_list(request):
+    query = request.GET.get("q", "").strip()
+    residence = request.GET.get("residence", "").strip()
+    complaint_type = request.GET.get("type", "").strip()
+    status = request.GET.get("status", "").strip()
+
+    complaints = Complaint.objects.select_related(
+        "student__user", "residence", "type", "handled_by"
+    ).order_by("-created_at")
+
+    if query:
+        complaints = complaints.filter(
+            Q(description__icontains=query)
+            | Q(student__user__first_name__icontains=query)
+            | Q(student__user__last_name__icontains=query)
+            | Q(student__user__email__icontains=query)
+        )
+    if residence:
+        complaints = complaints.filter(residence_id=residence)
+    if complaint_type:
+        complaints = complaints.filter(type_id=complaint_type)
+    if status in RequestStatus.values:
+        complaints = complaints.filter(status=status)
+
+    return render(
+        request,
+        "operations/complaint_list.html",
+        {
+            "complaints": complaints,
+            "query": query,
+            "selected_residence": residence,
+            "selected_type": complaint_type,
+            "selected_status": status,
+            "residences": _residence_choices(),
+            "types": ComplaintType.objects.order_by("name"),
+            "statuses": RequestStatus.choices,
+        },
+    )
+
+
+@login_required
+@role_required(*COMPLAINT_ROLES)
+def complaint_detail(request, pk):
+    complaint = get_object_or_404(
+        Complaint.objects.select_related(
+            "student__user", "residence", "type", "handled_by"
+        ),
+        pk=pk,
+    )
+    if request.method == "POST":
+        form = ComplaintResponseForm(request.POST, instance=complaint)
+        if form.is_valid():
+            updated = form.save(commit=False)
+            updated.handled_by = request.user
+            if (
+                updated.status in (RequestStatus.RESOLVED, RequestStatus.CLOSED)
+                and updated.resolved_at is None
+            ):
+                updated.resolved_at = timezone.now()
+            updated.save()
+            log_action(request.user, "complaint_updated", updated)
+            messages.success(request, "Complaint updated.")
+            return redirect("operations:complaint_detail", pk=complaint.pk)
+    else:
+        form = ComplaintResponseForm(instance=complaint)
+
+    return render(
+        request,
+        "operations/complaint_detail.html",
+        {"complaint": complaint, "form": form},
+    )

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Request {{ request_obj.request_number }}</h1>
+
+  <p><a href="{% url 'operations:request_list' %}">Back to requests</a></p>
+
+  <table>
+    <tr><th>Student</th><td>{{ request_obj.student.user.get_full_name|default:request_obj.student.user.email }}</td></tr>
+    <tr><th>Residence</th><td>{{ request_obj.residence.name }}</td></tr>
+    <tr><th>Location</th>
+      <td>
+        {% if request_obj.accommodation %}{{ request_obj.accommodation }}
+        {% elif request_obj.shared_facility %}{{ request_obj.shared_facility.name }}
+        {% else %}Not specified{% endif %}
+      </td>
+    </tr>
+    <tr><th>Category</th><td>{{ request_obj.category.name }} (target {{ request_obj.category.target_hours }}h)</td></tr>
+    <tr><th>Urgency</th><td>{{ request_obj.get_urgency_display }}</td></tr>
+    <tr><th>Status</th><td>{{ request_obj.get_status_display }}</td></tr>
+    <tr><th>Reported</th><td>{{ request_obj.created_at }}</td></tr>
+    <tr><th>Target by</th>
+      <td>
+        {{ request_obj.deadline }}
+        {% if request_obj.deadline < now and not request_obj.resolved_at %}<strong>overdue</strong>{% endif %}
+      </td>
+    </tr>
+    <tr><th>Resolved</th><td>{{ request_obj.resolved_at|default:"-" }}</td></tr>
+    <tr><th>Photo</th><td>{{ request_obj.photo_path|default:"-" }}</td></tr>
+  </table>
+
+  <h2>Description</h2>
+  <p>{{ request_obj.description|linebreaks }}</p>
+
+  <h2>Update request</h2>
+  <form method="post" action="{% url 'operations:request_triage' request_obj.pk %}">
+    {% csrf_token %}
+    {{ triage_form.as_p }}
+    <button type="submit">Save changes</button>
+  </form>
+
+  <h2>Work orders</h2>
+  {% if work_orders %}
+    <table>
+      <thead>
+        <tr><th>#</th><th>Assigned to</th><th>Scheduled</th><th>Work done</th><th>Duration</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for work_order in work_orders %}
+          <tr>
+            <td>{{ work_order.pk }}</td>
+            <td>{{ work_order.technician.email|default:work_order.external_provider|default:"Unassigned" }}</td>
+            <td>{{ work_order.scheduled_at|default:"-" }}</td>
+            <td>{{ work_order.work_done|default:"-" }}</td>
+            <td>{% if work_order.duration_minutes %}{{ work_order.duration_minutes }} min{% else %}-{% endif %}</td>
+            <td><a href="{% url 'operations:work_order_edit' request_obj.pk work_order.pk %}">Edit</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No work order has been raised for this request yet.</p>
+  {% endif %}
+
+  <p><a href="{% url 'operations:work_order_create' request_obj.pk %}">Raise a work order</a></p>
+
+  <button type="button" onclick="window.print()">Print</button>
+{% endblock %}

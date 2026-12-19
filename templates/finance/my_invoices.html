@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>My invoices</h1>
+
+  <p>Total outstanding: <strong>{{ outstanding }}</strong></p>
+
+  {% if invoices %}
+    <table>
+      <thead>
+        <tr>
+          <th>Invoice</th>
+          <th>Accommodation</th>
+          <th>Period</th>
+          <th>Due</th>
+          <th>Total</th>
+          <th>Paid</th>
+          <th>Balance</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for invoice in invoices %}
+          <tr>
+            <td>{{ invoice.invoice_number }}</td>
+            <td>{{ invoice.agreement.booking.accommodation.code }}</td>
+            <td>{{ invoice.period_start }} to {{ invoice.period_end }}</td>
+            <td>
+              {{ invoice.due_date }}
+              {% if invoice.balance > 0 and invoice.due_date < today %}<strong>(overdue)</strong>{% endif %}
+            </td>
+            <td>{{ invoice.total_amount }}</td>
+            <td>{{ invoice.allocated_amount }}</td>
+            <td>{{ invoice.balance }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>You have no invoices yet.</p>
+  {% endif %}
+
+  <p><a href="{% url 'finance:my_payments' %}">See my payments</a></p>
+{% endblock %}
