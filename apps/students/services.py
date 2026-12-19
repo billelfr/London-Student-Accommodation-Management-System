@@ -280,6 +280,8 @@ def decide_application(
         )
     if status not in STAFF_DECISION_STATUSES:
         raise ValidationError("Invalid decision status.")
+    if status == ApplicationStatus.REJECTED and not (decision_reason or "").strip():
+        raise ValidationError("A reason is required when rejecting an application.")
     application.status = status
     application.decision_reason = decision_reason
     application.officer_notes = officer_notes
