@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Roles</h1>
+  <p><a href="{% url 'accounts:role_create' %}">Create role</a></p>
+  <table>
+    <thead><tr><th>Name</th><th>Accounts</th><th></th></tr></thead>
+    <tbody>
+      {% for role in roles %}
+        <tr>
+          <td>{{ role.name }}</td>
+          <td>{{ role.users.count }}</td>
+          <td><a href="{% url 'accounts:role_update' role.pk %}">Edit</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="3">No roles found.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}
