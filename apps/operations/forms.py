@@ -1,0 +1,158 @@
+from uuid import uuid4
+
+from django import forms
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+from .models import Complaint, MaintenanceRequest, RequestStatus, WorkOrder
+
+
+User = get_user_model()
+
+TECHNICIAN_ROLE = "maintenance_technician"
+
+
+def request_number():
+    return f"MR-{timezone.now():%Y%m%d}-{uuid4().hex[:6].upper()}"
+
+
+class MaintenanceRequestForm(forms.ModelForm):
+    """Used by students to report a problem, and by staff to log one on their behalf."""
+
+    class Meta:
+        model = MaintenanceRequest
+        fields = (
+            "residence",
+            "accommodation",
+            "shared_facility",
+            "category",
+            "description",
+            "urgency",
+            "photo_path",
+        )
+        widgets = {"description": forms.Textarea(attrs={"rows": 4})}
+        labels = {"photo_path": "Photo reference"}
+        help_texts = {
+            "accommodation": "Leave blank if the problem is in a shared area.",
+            "shared_facility": "Leave blank if the problem is in your room.",
+            "photo_path": "Path or link to a photo (file uploads arrive with O-04).",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["accommodation"].required = False
+        self.fields["shared_facility"].required = False
+        self.fields["accommodation"].queryset = self.fields[
+            "accommodation"
+        ].queryset.select_related("floor__building__residence")
+        self.fields["shared_facility"].queryset = self.fields[
+            "shared_facility"
+        ].queryset.select_related("residence")
+
+    def clean(self):
+        """Enforces finding O-01 at the form boundary.
+
+        The database allows a request that names no location or both; the agreed
+        constraint is still pending, so the rule lives here in the meantime.
+        """
+        cleaned_data = super().clean()
+        residence = cleaned_data.get("residence")
+        accommodation = cleaned_data.get("accommodation")
+        shared_facility = cleaned_data.get("shared_facility")
+
+        if accommodation and shared_facility:
+            raise forms.ValidationError(
+                "Choose either a room or a shared facility, not both."
+            )
+        if not accommodation and not shared_facility:
+            raise forms.ValidationError(
+                "Say where the problem is: choose a room or a shared facility."
+            )
+
+        if residence and accommodation:
+            if accommodation.floor.building.residence_id != residence.pk:
+                self.add_error(
+                    "accommodation", "That room is not in the selected residence."
+                )
+        if residence and shared_facility:
+            if shared_facility.residence_id != residence.pk:
+                self.add_error(
+                    "shared_facility",
+                    "That shared facility is not in the selected residence.",
+                )
+        return cleaned_data
+
+
+class MaintenanceTriageForm(forms.ModelForm):
+    """Staff edits to an existing request.
+
+    Status is a plain field here; the allowed-transition table is P3-05's work.
+    """
+
+    class Meta:
+        model = MaintenanceRequest
+        fields = ("category", "urgency", "status", "description")
+        widgets = {"description": forms.Textarea(attrs={"rows": 4})}
+
+
+class WorkOrderForm(forms.ModelForm):
+    class Meta:
+        model = WorkOrder
+        fields = (
+            "technician",
+            "external_provider",
+            "scheduled_at",
+            "diagnosis",
+            "work_done",
+            "duration_minutes",
+            "observations",
+        )
+        widgets = {
+            "scheduled_at": forms.DateTimeInput(attrs={"type": "datetime-local"}),
+            "diagnosis": forms.Textarea(attrs={"rows": 3}),
+            "work_done": forms.Textarea(attrs={"rows": 3}),
+            "observations": forms.Textarea(attrs={"rows": 2}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["technician"].queryset = User.objects.filter(
+            role__name=TECHNICIAN_ROLE
+        ).order_by("email")
+        self.fields["technician"].required = False
+
+    def clean(self):
+        cleaned_data = super().clean()
+        technician = cleaned_data.get("technician")
+        provider = (cleaned_data.get("external_provider") or "").strip()
+
+        if technician and provider:
+            raise forms.ValidationError(
+                "Assign the work to a technician or an external provider, not both."
+            )
+        return cleaned_data
+
+
+class ComplaintForm(forms.ModelForm):
+    class Meta:
+        model = Complaint
+        fields = ("residence", "type", "description")
+        widgets = {"description": forms.Textarea(attrs={"rows": 4})}
+
+
+class ComplaintResponseForm(forms.ModelForm):
+    class Meta:
+        model = Complaint
+        fields = ("status", "response")
+        widgets = {"response": forms.Textarea(attrs={"rows": 4})}
+
+    def clean(self):
+        cleaned_data = super().clean()
+        status = cleaned_data.get("status")
+        response = (cleaned_data.get("response") or "").strip()
+
+        if status in (RequestStatus.RESOLVED, RequestStatus.CLOSED) and not response:
+            self.add_error(
+                "response", "Write a response before resolving or closing a complaint."
+            )
+        return cleaned_data

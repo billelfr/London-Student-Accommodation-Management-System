@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Complaints</h1>
+
+  <form method="get">
+    <input type="text" name="q" value="{{ query }}" placeholder="Student or text...">
+    <select name="residence">
+      <option value="">All residences</option>
+      {% for value, label in residences %}
+        <option value="{{ value }}" {% if selected_residence == value|stringformat:"s" %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="type">
+      <option value="">All types</option>
+      {% for complaint_type in types %}
+        <option value="{{ complaint_type.pk }}" {% if selected_type == complaint_type.pk|stringformat:"s" %}selected{% endif %}>{{ complaint_type.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for value, label in statuses %}
+        <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+    <a href="{% url 'operations:complaint_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+
+  {% if complaints %}
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Student</th>
+          <th>Residence</th>
+          <th>Type</th>
+          <th>Summary</th>
+          <th>Status</th>
+          <th>Handled by</th>
+          <th>Raised</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for complaint in complaints %}
+          <tr>
+            <td><a href="{% url 'operations:complaint_detail' complaint.pk %}">{{ complaint.pk }}</a></td>
+            <td>{{ complaint.student.user.get_full_name|default:complaint.student.user.email }}</td>
+            <td>{{ complaint.residence.name }}</td>
+            <td>{{ complaint.type.name }}</td>
+            <td>{{ complaint.description|truncatewords:10 }}</td>
+            <td>{{ complaint.get_status_display }}</td>
+            <td>{{ complaint.handled_by.email|default:"-" }}</td>
+            <td>{{ complaint.created_at|date:"Y-m-d" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No complaints found.</p>
+  {% endif %}
+{% endblock %}

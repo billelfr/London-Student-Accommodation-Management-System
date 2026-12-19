@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>My maintenance requests</h1>
+
+  <p><a href="{% url 'operations:request_create' %}">Report a problem</a></p>
+
+  {% if requests %}
+    <table>
+      <thead>
+        <tr>
+          <th>Number</th>
+          <th>Location</th>
+          <th>Category</th>
+          <th>Urgency</th>
+          <th>Status</th>
+          <th>Reported</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in requests %}
+          <tr>
+            <td><a href="{% url 'operations:my_request_detail' item.pk %}">{{ item.request_number }}</a></td>
+            <td>
+              {% if item.accommodation %}{{ item.accommodation.code }}
+              {% elif item.shared_facility %}{{ item.shared_facility.name }}
+              {% else %}{{ item.residence.name }}{% endif %}
+            </td>
+            <td>{{ item.category.name }}</td>
+            <td>{{ item.get_urgency_display }}</td>
+            <td>{{ item.get_status_display }}</td>
+            <td>{{ item.created_at|date:"Y-m-d" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>You have not reported any problems yet.</p>
+  {% endif %}
+
+  <p><a href="{% url 'operations:my_complaints' %}">My complaints</a></p>
+{% endblock %}
