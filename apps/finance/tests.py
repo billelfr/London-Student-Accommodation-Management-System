@@ -20,7 +20,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.models import Role
-from apps.agreements.models import Agreement, BillingUnit
+from apps.agreements.models import (
+    Agreement,
+    BillingUnit,
+    Inspection,
+    InspectionItem,
+    InspectionKind,
+    ItemCondition,
+)
 from apps.bookings.models import Booking
 from apps.properties.models import (
     Accommodation,
@@ -366,6 +373,27 @@ class FinanceViewFixtureMixin(FinanceFixtureMixin):
         )
         return invoice
 
+    def make_rival_agreement(self, email="rival_student@example.com"):
+        """A second student with their own booking and agreement."""
+        rival = register_student(
+            email=email,
+            password="StrongPass123!",
+            first_name="Priya",
+            last_name="Shah",
+        )
+        booking = Booking.objects.create(
+            student=rival,
+            accommodation=self.room,
+            start_date=date(2030, 9, 15),
+            end_date=date(2031, 6, 15),
+        )
+        agreement = Agreement.objects.create(
+            booking=booking,
+            rent_amount=Decimal("250.00"),
+            billing_unit=BillingUnit.WEEK,
+        )
+        return rival, booking, agreement
+
 
 class InvoiceCrudTests(FinanceViewFixtureMixin, TestCase):
     def test_create_invoice_generates_a_number_when_left_blank(self):
@@ -628,6 +656,108 @@ class PaymentCrudTests(FinanceViewFixtureMixin, TestCase):
         )
         self.assertContains(response, "cancelled payment cannot be allocated")
         self.assertEqual(payment.allocations.count(), 0)
+
+
+class CrossStudentAllocationTests(FinanceViewFixtureMixin, TestCase):
+    """Money may only be applied to the account it was received for.
+
+    Raised in review of the P2-04 PR: the amount checks alone are not enough,
+    because they never compare the invoice's student with the payment's student.
+    Both forms reached the related records through unscoped querysets.
+    """
+
+    def test_payment_cannot_be_allocated_to_another_students_invoice(self):
+        self.login_finance()
+        _, _, rival_agreement = self.make_rival_agreement()
+        foreign_invoice = self.invoice_with_line(
+            invoice_number="INV-FOREIGN", agreement=rival_agreement
+        )
+        payment = self.make_payment(amount=Decimal("500.00"))
+
+        response = self.client.post(
+            reverse("finance:payment_allocate", args=[payment.pk]),
+            {"invoice": foreign_invoice.pk, "amount": "100.00"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payment.allocations.count(), 0)
+
+    def test_payment_is_still_allocatable_to_its_own_students_invoice(self):
+        """Guards against over-correcting the scope."""
+        self.login_finance()
+        self.make_rival_agreement()
+        own_invoice = self.invoice_with_line(invoice_number="INV-OWN")
+        payment = self.make_payment(amount=Decimal("500.00"))
+
+        self.client.post(
+            reverse("finance:payment_allocate", args=[payment.pk]),
+            {"invoice": own_invoice.pk, "amount": "100.00"},
+        )
+        self.assertEqual(payment.allocations.get().invoice, own_invoice)
+
+    def test_deduction_cannot_cite_another_students_invoice(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        _, _, rival_agreement = self.make_rival_agreement()
+        foreign_invoice = self.invoice_with_line(
+            invoice_number="INV-FOREIGN-2", agreement=rival_agreement
+        )
+
+        self.client.post(
+            reverse("finance:deposit_add_deduction", args=[deposit.pk]),
+            {
+                "reason": "Arrears",
+                "amount": "50.00",
+                "invoice": foreign_invoice.pk,
+                "inspection_item": "",
+            },
+        )
+        self.assertEqual(deposit.deductions.count(), 0)
+
+    def test_deduction_cannot_cite_an_inspection_item_from_another_booking(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        _, rival_booking, _ = self.make_rival_agreement()
+        inspection = Inspection.objects.create(
+            booking=rival_booking, kind=InspectionKind.CHECK_OUT
+        )
+        foreign_item = InspectionItem.objects.create(
+            inspection=inspection,
+            item_name="Desk",
+            item_condition=ItemCondition.DAMAGED,
+        )
+
+        self.client.post(
+            reverse("finance:deposit_add_deduction", args=[deposit.pk]),
+            {
+                "reason": "Damage",
+                "amount": "50.00",
+                "invoice": "",
+                "inspection_item": foreign_item.pk,
+            },
+        )
+        self.assertEqual(deposit.deductions.count(), 0)
+
+    def test_deduction_may_cite_the_students_own_invoice(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        own_invoice = self.invoice_with_line(invoice_number="INV-OWN-2")
+
+        self.client.post(
+            reverse("finance:deposit_add_deduction", args=[deposit.pk]),
+            {
+                "reason": "Arrears",
+                "amount": "50.00",
+                "invoice": own_invoice.pk,
+                "inspection_item": "",
+            },
+        )
+        self.assertEqual(deposit.deductions.get().invoice, own_invoice)
 
 
 class DepositCrudTests(FinanceViewFixtureMixin, TestCase):

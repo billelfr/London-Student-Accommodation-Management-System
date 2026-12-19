@@ -5,6 +5,8 @@ from django import forms
 from django.db.models import Sum
 from django.utils import timezone
 
+from apps.agreements.models import InspectionItem
+
 from .models import (
     Deposit,
     DepositDeduction,
@@ -148,11 +150,17 @@ class PaymentAllocationForm(forms.ModelForm):
         model = PaymentAllocation
         fields = ("invoice", "amount")
 
-    def __init__(self, *args, payment=None, **kwargs):
+    def __init__(self, *args, payment, **kwargs):
+        """`payment` is required: without it the invoice scope below cannot be
+        applied, and an unscoped queryset would let one student's money be
+        applied to another student's invoice."""
         super().__init__(*args, **kwargs)
         self.payment = payment
         self.fields["invoice"].queryset = (
-            Invoice.objects.filter(is_cancelled=False)
+            Invoice.objects.filter(
+                is_cancelled=False,
+                agreement__booking__student=payment.student,
+            )
             .select_related("agreement__booking__student__user")
             .order_by("-id")
         )
@@ -166,8 +174,16 @@ class PaymentAllocationForm(forms.ModelForm):
             self.add_error("amount", "An allocation must be greater than zero.")
             return cleaned_data
 
-        if self.payment is None or invoice is None or amount is None:
+        if invoice is None or amount is None:
             return cleaned_data
+
+        # Restated here as well as in the queryset: the rule is about money, so it
+        # should not depend on how the form happened to be constructed.
+        if invoice.agreement.booking.student_id != self.payment.student_id:
+            raise forms.ValidationError(
+                "That invoice belongs to another student. A payment can only be "
+                "allocated to the account it was received for."
+            )
 
         if self.payment.cancelled_at is not None:
             raise forms.ValidationError("A cancelled payment cannot be allocated.")
@@ -258,11 +274,21 @@ class DepositDeductionForm(forms.ModelForm):
         model = DepositDeduction
         fields = ("reason", "amount", "inspection_item", "invoice")
 
-    def __init__(self, *args, deposit=None, **kwargs):
+    def __init__(self, *args, deposit, **kwargs):
+        """`deposit` is required for the same reason as PaymentAllocationForm:
+        both related fields must be scoped to this deposit's booking, or a
+        deduction could cite another student's invoice or an unrelated
+        inspection."""
         super().__init__(*args, **kwargs)
         self.deposit = deposit
         self.fields["inspection_item"].required = False
         self.fields["invoice"].required = False
+        self.fields["inspection_item"].queryset = InspectionItem.objects.filter(
+            inspection__booking=deposit.booking
+        ).select_related("inspection")
+        self.fields["invoice"].queryset = Invoice.objects.filter(
+            agreement__booking__student=deposit.booking.student_id
+        ).order_by("-id")
 
     def clean_amount(self):
         amount = self.cleaned_data["amount"]
@@ -273,7 +299,22 @@ class DepositDeductionForm(forms.ModelForm):
     def clean(self):
         cleaned_data = super().clean()
         amount = cleaned_data.get("amount")
-        if self.deposit is None or amount is None:
+        invoice = cleaned_data.get("invoice")
+        inspection_item = cleaned_data.get("inspection_item")
+
+        if invoice is not None and (
+            invoice.agreement.booking.student_id != self.deposit.booking.student_id
+        ):
+            self.add_error("invoice", "That invoice belongs to another student.")
+
+        if inspection_item is not None and (
+            inspection_item.inspection.booking_id != self.deposit.booking_id
+        ):
+            self.add_error(
+                "inspection_item", "That inspection belongs to another booking."
+            )
+
+        if amount is None:
             return cleaned_data
 
         received = self.deposit.amount_received
