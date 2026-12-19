@@ -15,9 +15,10 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -823,7 +824,7 @@ class DepositCrudTests(FinanceViewFixtureMixin, TestCase):
             {"amount": "600.00", "refunded_on": "2027-06-20"},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "is held after deductions")
+        self.assertContains(response, "must return the whole")
         deposit.refresh_from_db()
         self.assertIsNone(deposit.amount_refunded)
 
@@ -1364,3 +1365,150 @@ class DepositLedgerTests(FinanceViewFixtureMixin, TestCase):
                 actor=self.finance_officer,
                 invoice=foreign,
             )
+
+    def test_a_refund_smaller_than_the_held_amount_is_refused(self):
+        """Raised in review: a short refund would strand the remainder.
+
+        There is one amount_refunded field, so accepting 100 of 500 would close
+        the deposit with 400 unreturnable.
+        """
+        self.receive()
+        with self.assertRaises(ValidationError):
+            refund_deposit(
+                self.deposit,
+                amount=Decimal("100.00"),
+                refunded_on=date(2027, 6, 20),
+                actor=self.finance_officer,
+            )
+        self.deposit.refresh_from_db()
+        self.assertIsNone(self.deposit.amount_refunded)
+        self.assertEqual(deposit_held(self.deposit), Decimal("500.00"))
+
+    def test_a_zero_refund_is_refused_while_funds_are_held(self):
+        self.receive()
+        with self.assertRaises(ValidationError):
+            refund_deposit(
+                self.deposit,
+                amount=ZERO,
+                refunded_on=date(2027, 6, 20),
+                actor=self.finance_officer,
+            )
+        self.deposit.refresh_from_db()
+        self.assertIsNone(self.deposit.amount_refunded)
+
+    def test_a_fully_deducted_deposit_closes_with_a_zero_refund(self):
+        self.receive()
+        deduct_from_deposit(
+            self.deposit,
+            reason="Damage",
+            amount=Decimal("500.00"),
+            actor=self.finance_officer,
+        )
+        refund_deposit(
+            self.deposit,
+            amount=ZERO,
+            refunded_on=date(2027, 6, 20),
+            actor=self.finance_officer,
+        )
+        self.deposit.refresh_from_db()
+        self.assertEqual(self.deposit.amount_refunded, ZERO)
+
+    def test_withholding_part_of_a_deposit_is_recorded_as_a_deduction(self):
+        """The supported route to returning only part of a deposit."""
+        self.receive()
+        deduct_from_deposit(
+            self.deposit,
+            reason="Unpaid rent",
+            amount=Decimal("100.00"),
+            actor=self.finance_officer,
+        )
+        refund_deposit(
+            self.deposit,
+            amount=Decimal("400.00"),
+            refunded_on=date(2027, 6, 20),
+            actor=self.finance_officer,
+        )
+        self.deposit.refresh_from_db()
+        self.assertEqual(self.deposit.amount_refunded, Decimal("400.00"))
+        self.assertEqual(deposit_deducted(self.deposit), Decimal("100.00"))
+        self.assertEqual(deposit_held(self.deposit), ZERO)
+
+
+class CancelledInvoiceReleasesFundsTests(FinanceViewFixtureMixin, TestCase):
+    """Raised in review: cancelling an allocated invoice must not trap money."""
+
+    def setUp(self):
+        self.invoices = generate_invoices(
+            self.agreement, through_date=date(2026, 10, 6), actor=self.finance_officer
+        )
+
+    def test_cancelling_an_invoice_frees_the_payment_it_absorbed(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.assertEqual(payment_unapplied(payment), ZERO)
+
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        self.assertEqual(payment_unapplied(payment), Decimal("250.00"))
+
+    def test_the_freed_amount_can_be_allocated_to_another_invoice(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        allocate_payment(
+            payment, {self.invoices[1]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.assertEqual(invoice_outstanding(self.invoices[1]), ZERO)
+        self.assertEqual(payment_unapplied(payment), ZERO)
+
+    def test_the_original_allocation_is_kept_for_the_audit_trail(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        self.assertEqual(payment.allocations.count(), 1)
+        self.assertEqual(
+            payment.allocations.get().invoice_id, self.invoices[0].pk
+        )
+
+    def test_balance_and_unapplied_funds_stay_consistent(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        # Three of four periods are still owed, and the money is free again.
+        self.assertEqual(outstanding_balance(self.agreement), Decimal("750.00"))
+        self.assertEqual(payment_unapplied(payment), Decimal("250.00"))
+
+
+class GenerationLockingTests(FinanceViewFixtureMixin, TestCase):
+    """Raised in review: the first run had no invoice rows to lock."""
+
+    def test_the_agreement_row_is_locked_before_periods_are_read(self):
+        with CaptureQueriesContext(connection) as queries:
+            generate_invoices(
+                self.agreement,
+                through_date=date(2026, 9, 22),
+                actor=self.finance_officer,
+            )
+        locking = [
+            q["sql"]
+            for q in queries
+            if "FOR UPDATE" in q["sql"] and "agreements_agreement" in q["sql"]
+        ]
+        self.assertTrue(
+            locking, "generate_invoices must lock the agreement row first"
+        )

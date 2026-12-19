@@ -117,10 +117,16 @@ def generate_invoices(agreement, *, through_date, actor=None):
     empty list. Periods already covered by a live invoice are skipped; a period
     whose invoice was cancelled is regenerated.
     """
+    # Lock the agreement, not the invoices. On a first run there are no invoice
+    # rows to lock, so two concurrent calls would both read an empty `covered`
+    # set and one would hit the uniqueness constraint instead of being
+    # idempotent. Locking the parent serialises generation per agreement.
+    Agreement.objects.select_for_update().get(pk=agreement.pk)
+
     covered = set(
-        Invoice.objects.filter(agreement=agreement, is_cancelled=False)
-        .select_for_update()
-        .values_list("period_start", "period_end")
+        Invoice.objects.filter(
+            agreement=agreement, is_cancelled=False
+        ).values_list("period_start", "period_end")
     )
 
     created = []
@@ -173,7 +179,16 @@ def invoice_outstanding(invoice):
 
 
 def payment_unapplied(payment):
-    allocated = payment.allocations.aggregate(total=Sum("amount"))["total"] or ZERO
+    """How much of a payment is still free to allocate.
+
+    An allocation against a cancelled invoice is released: the invoice is no
+    longer owed, so the money it absorbed becomes available again and can be
+    applied elsewhere. The allocation row itself is kept, so the history still
+    shows where the money went before the invoice was cancelled.
+    """
+    allocated = payment.allocations.filter(invoice__is_cancelled=False).aggregate(
+        total=Sum("amount")
+    )["total"] or ZERO
     return money(payment.amount - allocated)
 
 
@@ -390,24 +405,31 @@ def deduct_from_deposit(
 
 @transaction.atomic
 def refund_deposit(deposit, *, amount, refunded_on, actor):
-    """Return the balance of a deposit to the student.
+    """Close a deposit by returning everything still held.
 
-    The refund cannot exceed what is held after deductions, and deductions
-    already recorded are kept, so the arithmetic stays auditable.
+    The schema stores a single ``amount_refunded``, so a refund is a one-off
+    closing event and must settle the whole remaining balance. A smaller amount
+    is refused rather than accepted: recording it would mark the deposit
+    refunded while stranding the remainder, with no field left to return it in.
+
+    Refund the rest in instalments only by first recording the retained part as
+    a deduction, which keeps the arithmetic auditable. Supporting genuinely
+    partial refunds would need a refund ledger table, which is a schema change
+    for the lead to approve.
     """
     locked = Deposit.objects.select_for_update().get(pk=deposit.pk)
     amount = money(amount)
-    if amount < ZERO:
-        raise ValidationError("A refund cannot be negative.")
     if locked.amount_received is None:
         raise ValidationError("Nothing has been received to refund.")
     if locked.amount_refunded is not None:
         raise ValidationError("This deposit has already been refunded.")
 
     held = deposit_held(locked)
-    if amount > held:
+    if amount != held:
         raise ValidationError(
-            f"Only {held} is held after deductions; {amount} requested."
+            f"A refund closes the deposit, so it must return the whole {held} "
+            f"still held; {amount} requested. Record anything being withheld as "
+            f"a deduction first."
         )
 
     locked.amount_refunded = amount
