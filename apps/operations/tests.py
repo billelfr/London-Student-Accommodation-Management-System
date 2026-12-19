@@ -9,8 +9,6 @@ Constraint violations are database-level, so each is wrapped in its own
 ``transaction.atomic`` block. Run on PostgreSQL, not SQLite.
 """
 
-from unittest import expectedFailure
-
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
@@ -270,18 +268,6 @@ class OperationsDeletionPolicyTests(OperationsFixtureMixin, TestCase):
 
 
 class FavouriteKeyIntegrityTests(TestCase):
-    """Finding O-11: operations_favourite has no primary key in the database.
-
-    Migration 0003 dropped ``unique_favourite_per_user`` and the ``id`` column, then
-    emitted ``-- (no-op)`` for the CompositePrimaryKey field, leaving the table with
-    no key at all. The test below is the behaviour the SQL baseline requires, so it
-    is marked as an expected failure until a migration restores the constraint.
-
-    When that migration lands this test will report an unexpected success, which the
-    runner treats as a failure: remove the decorator at that point.
-    """
-
-    @expectedFailure
     def test_duplicate_feature_key_for_one_user_is_rejected(self):
         user = User.objects.create_user(
             email="favourite_owner@example.com", password="StrongPass123!"
