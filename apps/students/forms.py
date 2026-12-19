@@ -139,7 +139,16 @@ class ApplicationDecisionForm(forms.Form):
     )
     decision_reason = forms.CharField(widget=forms.Textarea, required=False)
     officer_notes = forms.CharField(widget=forms.Textarea, required=False)
-
+def clean(self):
+        cleaned_data = super().clean()
+        status = cleaned_data.get("status")
+        reason = (cleaned_data.get("decision_reason") or "").strip()
+        if status == ApplicationStatus.REJECTED and not reason:
+            self.add_error(
+                "decision_reason",
+                "A reason is required when rejecting an application.",
+            )
+        return cleaned_data
 
 class CheckStatusReviewForm(forms.Form):
     status = forms.ChoiceField(choices=CheckStatus.choices)
