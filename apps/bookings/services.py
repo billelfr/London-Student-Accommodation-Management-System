@@ -66,6 +66,11 @@ def create_offer(
                     status=BookingStatus.OFFERED,
                     offer_expires_at=now + timedelta(days=expires_in_days),
                 )
+                log_action(
+                    actor or locked_application.student.user,
+                    "booking_offer_created",
+                    booking,
+                )
             break
         except IntegrityError as exc:
             # The exclusion constraint is the final guard when two requests race.
@@ -84,7 +89,6 @@ def create_offer(
                     ) from exc
                 raise
 
-    log_action(actor or locked_application.student.user, "booking_offer_created", booking)
     notify(
         locked_application.student.user,
         "Accommodation offer received",
@@ -107,6 +111,11 @@ def confirm(booking, *, actor=None):
             current.closed_at = now
             current.save(update_fields=["status", "closed_at"])
             expired = True
+            log_action(
+                actor or current.student.user,
+                "booking_offer_expired",
+                current,
+            )
         else:
             if not is_available(
                 current.accommodation,
@@ -120,12 +129,12 @@ def confirm(booking, *, actor=None):
             current.status = BookingStatus.CONFIRMED
             current.confirmed_at = now
             current.save(update_fields=["status", "confirmed_at"])
+            log_action(actor or current.student.user, "booking_confirmed", current)
 
     if expired:
         raise ValidationError("This offer has expired.")
     booking.status = current.status
     booking.confirmed_at = current.confirmed_at
-    log_action(actor or current.student.user, "booking_confirmed", current)
     notify(
         current.student.user,
         "Booking confirmed",
@@ -144,10 +153,10 @@ def decline(booking, *, actor=None):
         current.status = BookingStatus.DECLINED
         current.closed_at = timezone.now()
         current.save(update_fields=["status", "closed_at"])
+        log_action(actor or current.student.user, "booking_declined", current)
 
     booking.status = current.status
     booking.closed_at = current.closed_at
-    log_action(actor or current.student.user, "booking_declined", current)
     return current
 
 
@@ -167,10 +176,10 @@ def cancel(booking, *, actor=None):
         current.status = BookingStatus.CANCELLED
         current.closed_at = timezone.now()
         current.save(update_fields=["status", "closed_at"])
+        log_action(actor or current.student.user, "booking_cancelled", current)
 
     booking.status = current.status
     booking.closed_at = current.closed_at
-    log_action(actor or current.student.user, "booking_cancelled", current)
     notify(
         current.student.user,
         "Booking cancelled",

@@ -64,9 +64,11 @@ outstanding_balance(student_or_agreement) -> Decimal
 
 Invoice generation uses the stored agreement rate and billing unit; repeated generation must be idempotent. Payment allocation is atomic, cannot exceed unapplied payment or invoice balance, and preserves cancelled/reversed history. Deposit deductions/refunds are ledger events and cannot exceed funds received/held. Exact return types and idempotency keys are agreed before implementation.
 
+Finance creates a booking's `Deposit` record after agreement acceptance. `amount_required` is read from the latest accepted agreement snapshot by the deposit form and cannot be retyped or overridden there; receipt, deductions, and refunds remain finance-owned.
+
 ### Maintenance and unavailability (Firas + Younes)
 
-Firas owns request/work-order state and records; Younes owns the accommodation unavailability record used by availability. Firas calls a documented property service when a request makes a room unavailable; no direct updates to booking availability fields. Define which maintenance statuses create/end unavailability before the integration task begins.
+Firas owns request/work-order state and records; Younes owns the accommodation unavailability record used by availability. The availability read contract uses half-open dates and treats `new`, `to_assess`, `scheduled`, `in_progress`, and `waiting` as blocking; `resolved`, `closed`, and `rejected` stop blocking. The maintenance workflow must create/end records using that same mapping; it must not update booking availability fields directly.
 
 ### Shared audit and notifications (Lead + module owners)
 

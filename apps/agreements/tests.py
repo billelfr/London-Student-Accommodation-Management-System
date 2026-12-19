@@ -1,10 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+import io
 from threading import Barrier
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.db import close_old_connections, connection
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
@@ -119,6 +122,24 @@ class LifecycleFixtureMixin:
 
 
 class BookingLifecycleTests(LifecycleFixtureMixin, TestCase):
+    def test_expiry_management_command_runs_and_reports_updated_offers(self):
+        offer = create_offer(self.application, self.room, actor=self.staff)
+        offer.offer_expires_at = timezone.now() - timedelta(seconds=1)
+        offer.save(update_fields=["offer_expires_at"])
+        output = io.StringIO()
+
+        call_command("expire_booking_offers", stdout=output)
+
+        offer.refresh_from_db()
+        self.assertEqual(offer.status, BookingStatus.EXPIRED)
+        self.assertIn("Expired 1 booking offer", output.getvalue())
+
+    @patch("apps.bookings.services.log_action", side_effect=RuntimeError("audit failed"))
+    def test_offer_creation_rolls_back_if_audit_write_fails(self, _log_action):
+        with self.assertRaisesRegex(RuntimeError, "audit failed"):
+            create_offer(self.application, self.room, actor=self.staff)
+        self.assertFalse(Booking.objects.filter(application=self.application).exists())
+
     def test_expiry_is_persisted_and_releases_dates_for_a_new_offer(self):
         old_offer = create_offer(
             self.application,
@@ -264,6 +285,18 @@ class AgreementLifecycleTests(LifecycleFixtureMixin, TestCase):
         self.assertEqual(agreement.rent_amount, Decimal("225.00"))
         self.assertEqual(agreement.billing_unit, selected_rate.unit)
 
+    def test_properties_and_agreement_billing_units_are_explicitly_mapped(self):
+        self.rate.unit = PeriodUnit.MONTH
+        self.rate.save(update_fields=["unit"])
+        agreement = create_agreement(self.booking, actor=self.staff)
+        self.assertEqual(agreement.billing_unit, BillingUnit.MONTH)
+
+    @patch("apps.agreements.services.log_action", side_effect=RuntimeError("audit failed"))
+    def test_agreement_creation_rolls_back_if_audit_write_fails(self, _log_action):
+        with self.assertRaisesRegex(RuntimeError, "audit failed"):
+            create_agreement(self.booking, actor=self.staff)
+        self.assertFalse(Agreement.objects.filter(booking=self.booking).exists())
+
     def test_agreement_requires_confirmed_booking_and_valid_rate(self):
         self.booking.status = BookingStatus.OFFERED
         self.booking.save(update_fields=["status"])
@@ -365,6 +398,33 @@ class AgreementLifecycleTests(LifecycleFixtureMixin, TestCase):
         self.assertEqual(self.booking.status, BookingStatus.COMPLETED)
         self.assertEqual(self.room.status, UnitStatus.AVAILABLE)
         self.assertEqual(Inspection.objects.filter(booking=self.booking).count(), 2)
+
+    def test_checkout_keeps_room_in_maintenance_when_unavailability_is_active(self):
+        agreement = create_agreement(self.booking, actor=self.staff)
+        send_agreement(agreement, actor=self.staff)
+        accept_agreement(agreement, actor=self.student.user)
+        record_inspection(
+            self.booking,
+            kind=InspectionKind.CHECK_IN,
+            actor=self.staff,
+            inspected_at=timezone.make_aware(datetime(2027, 1, 10, 12)),
+        )
+        Unavailability.objects.create(
+            accommodation=self.room,
+            start_date=date(2027, 6, 20),
+            end_date=None,
+            reason="Maintenance still in progress",
+        )
+
+        record_inspection(
+            self.booking,
+            kind=InspectionKind.CHECK_OUT,
+            actor=self.staff,
+            inspected_at=timezone.make_aware(datetime(2027, 6, 30, 12)),
+        )
+
+        self.room.refresh_from_db()
+        self.assertEqual(self.room.status, UnitStatus.MAINTENANCE)
 
     def test_active_agreement_cannot_be_cancelled_or_booking_cancelled(self):
         agreement = create_agreement(self.booking, actor=self.staff)

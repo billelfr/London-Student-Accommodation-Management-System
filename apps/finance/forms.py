@@ -5,7 +5,7 @@ from django import forms
 from django.db.models import Sum
 from django.utils import timezone
 
-from apps.agreements.models import InspectionItem
+from apps.agreements.models import AgreementStatus, InspectionItem
 
 from .models import (
     Deposit,
@@ -225,7 +225,6 @@ class DepositForm(forms.ModelForm):
         model = Deposit
         fields = (
             "booking",
-            "amount_required",
             "amount_received",
             "received_on",
             "amount_refunded",
@@ -241,9 +240,39 @@ class DepositForm(forms.ModelForm):
         self.fields["booking"].queryset = self.fields["booking"].queryset.select_related(
             "student__user", "accommodation"
         )
+        self.fields["booking"].help_text = (
+            "The required amount is taken from the latest accepted agreement."
+        )
+        if self.instance.pk:
+            self.fields["booking"].disabled = True
+        self._agreement = None
 
     def clean(self):
         cleaned_data = super().clean()
+        booking = cleaned_data.get("booking")
+        if booking and not self.instance.pk:
+            self._agreement = (
+                booking.agreements.filter(
+                    status__in=(
+                        AgreementStatus.ACCEPTED,
+                        AgreementStatus.ACTIVE,
+                        AgreementStatus.COMPLETED,
+                    )
+                )
+                .order_by("-version")
+                .first()
+            )
+            if self._agreement is None:
+                self.add_error(
+                    "booking",
+                    "An accepted agreement is required before recording its deposit.",
+                )
+            elif self._agreement.deposit_amount is None:
+                self.add_error(
+                    "booking",
+                    "The accepted agreement does not specify a deposit amount.",
+                )
+
         received = cleaned_data.get("amount_received")
         refunded = cleaned_data.get("amount_refunded")
         received_on = cleaned_data.get("received_on")
@@ -267,6 +296,15 @@ class DepositForm(forms.ModelForm):
                     "The refund cannot be greater than the amount received.",
                 )
         return cleaned_data
+
+    def save(self, commit=True):
+        deposit = super().save(commit=False)
+        if not self.instance.pk and self._agreement is not None:
+            deposit.amount_required = self._agreement.deposit_amount
+        if commit:
+            deposit.save()
+            self.save_m2m()
+        return deposit
 
 
 class DepositDeductionForm(forms.ModelForm):

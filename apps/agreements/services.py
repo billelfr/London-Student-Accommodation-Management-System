@@ -2,23 +2,31 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.services import log_action
 from apps.bookings.models import Booking, BookingStatus
-from apps.properties.models import StatusHistory, UnitStatus
+from apps.operations.models import RequestStatus
+from apps.properties.models import PeriodUnit, StatusHistory, Unavailability, UnitStatus
 from apps.properties.services import select_rate
 
 from .models import (
     Agreement,
     AgreementOccupant,
     AgreementStatus,
+    BillingUnit,
     Inspection,
     InspectionItem,
     InspectionKind,
     ItemCondition,
     RightToRentCheck,
 )
+
+BILLING_UNIT_MAP = {
+    PeriodUnit.WEEK: BillingUnit.WEEK,
+    PeriodUnit.MONTH: BillingUnit.MONTH,
+}
 
 
 def _set_room_status(room, status, actor):
@@ -81,7 +89,12 @@ def create_agreement(booking, *, actor=None, occupants=()):
                 * (Decimal("100") - rate.discount_percent)
                 / Decimal("100")
             ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        billing_unit = rate.unit
+        try:
+            billing_unit = BILLING_UNIT_MAP[rate.unit]
+        except KeyError as exc:
+            raise ValidationError(
+                f"Unsupported rate billing unit: {rate.unit}"
+            ) from exc
         deposit_amount = rate.deposit_amount
         included_services = rate.included_bills if rate.bills_included else ""
 
@@ -105,8 +118,8 @@ def create_agreement(booking, *, actor=None, occupants=()):
                 for student_id in sorted(occupant_ids)
             ]
         )
+        log_action(actor or current_booking.student.user, "agreement_created", agreement)
 
-    log_action(actor or current_booking.student.user, "agreement_created", agreement)
     return agreement
 
 
@@ -124,7 +137,7 @@ def send_agreement(agreement, *, actor=None):
         current.status = AgreementStatus.SENT
         current.sent_at = timezone.now()
         current.save(update_fields=["status", "sent_at"])
-    log_action(actor or current.booking.student.user, "agreement_sent", current)
+        log_action(actor or current.booking.student.user, "agreement_sent", current)
     return current
 
 
@@ -141,7 +154,7 @@ def accept_agreement(agreement, *, actor):
         current.status = AgreementStatus.ACCEPTED
         current.accepted_at = timezone.now()
         current.save(update_fields=["status", "accepted_at"])
-    log_action(actor, "agreement_accepted", current)
+        log_action(actor, "agreement_accepted", current)
     return current
 
 
@@ -154,7 +167,7 @@ def cancel_agreement(agreement, *, actor=None):
             raise ValidationError("Active agreements must be closed through check-out.")
         current.status = AgreementStatus.CANCELLED
         current.save(update_fields=["status"])
-    log_action(actor or current.booking.student.user, "agreement_cancelled", current)
+        log_action(actor or current.booking.student.user, "agreement_cancelled", current)
     return current
 
 
@@ -170,16 +183,17 @@ def record_right_to_rent_check(
 ):
     if not agreement.occupants.filter(student=student).exists():
         raise ValidationError("Right-to-rent checks must belong to an agreement occupant.")
-    check = RightToRentCheck.objects.create(
-        agreement=agreement,
-        student=student,
-        checked_by=actor,
-        check_date=check_date,
-        method=method,
-        result=result,
-        evidence=evidence,
-    )
-    log_action(actor, "right_to_rent_checked", check)
+    with transaction.atomic():
+        check = RightToRentCheck.objects.create(
+            agreement=agreement,
+            student=student,
+            checked_by=actor,
+            check_date=check_date,
+            method=method,
+            result=result,
+            evidence=evidence,
+        )
+        log_action(actor, "right_to_rent_checked", check)
     return check
 
 
@@ -223,12 +237,13 @@ def record_inspection(
             if not current_booking.inspections.filter(kind=InspectionKind.CHECK_IN).exists():
                 raise ValidationError("Record check-in before check-out.")
 
+        inspection_time = inspected_at or timezone.now()
         try:
             inspection = Inspection.objects.create(
                 booking=current_booking,
                 kind=kind,
                 staff=actor,
-                inspected_at=inspected_at or timezone.now(),
+                inspected_at=inspection_time,
                 keys_count=keys_count,
                 access_card_ref=access_card_ref,
                 instructions=instructions,
@@ -255,13 +270,46 @@ def record_inspection(
             current_booking.save(update_fields=["status", "closed_at"])
             agreement.status = AgreementStatus.COMPLETED
             agreement.save(update_fields=["status"])
+            inspection_date = timezone.localtime(inspection_time).date()
+            active_maintenance_statuses = (
+                RequestStatus.NEW,
+                RequestStatus.TO_ASSESS,
+                RequestStatus.SCHEDULED,
+                RequestStatus.IN_PROGRESS,
+                RequestStatus.WAITING,
+            )
+            active_unavailability = Unavailability.objects.filter(
+                accommodation=current_booking.accommodation,
+                start_date__lte=inspection_date,
+            ).filter(
+                Q(end_date__isnull=True) | Q(end_date__gt=inspection_date)
+            ).filter(
+                Q(request__isnull=True)
+                | Q(request__status__in=active_maintenance_statuses)
+            ).exists()
             future_bookings = Booking.objects.filter(
                 accommodation=current_booking.accommodation,
-                status__in=(BookingStatus.OFFERED, BookingStatus.CONFIRMED),
                 start_date__gte=current_booking.end_date,
+            ).filter(
+                Q(status=BookingStatus.CONFIRMED)
+                | Q(
+                    status=BookingStatus.OFFERED,
+                    offer_expires_at__isnull=True,
+                )
+                | Q(
+                    status=BookingStatus.OFFERED,
+                    offer_expires_at__gt=timezone.now(),
+                )
             ).exists()
-            next_status = UnitStatus.RESERVED if future_bookings else UnitStatus.AVAILABLE
+            if current_booking.accommodation.status == UnitStatus.UNAVAILABLE:
+                next_status = UnitStatus.UNAVAILABLE
+            elif active_unavailability:
+                next_status = UnitStatus.MAINTENANCE
+            elif future_bookings:
+                next_status = UnitStatus.RESERVED
+            else:
+                next_status = UnitStatus.AVAILABLE
             _set_room_status(current_booking.accommodation, next_status, actor)
 
-    log_action(actor, f"booking_{kind}_inspection_recorded", inspection)
+        log_action(actor, f"booking_{kind}_inspection_recorded", inspection)
     return inspection
