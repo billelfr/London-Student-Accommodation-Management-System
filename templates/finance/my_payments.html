@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>My payments</h1>
+
+  {% if payments %}
+    <table>
+      <thead>
+        <tr>
+          <th>Receipt</th>
+          <th>Paid on</th>
+          <th>Amount</th>
+          <th>Method</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for payment in payments %}
+          <tr>
+            <td>{{ payment.receipt_number }}</td>
+            <td>{{ payment.paid_on }}</td>
+            <td>{{ payment.amount }}</td>
+            <td>{{ payment.method }}</td>
+            <td>{% if payment.cancelled_at %}Cancelled{% else %}Recorded{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No payments have been recorded on your account yet.</p>
+  {% endif %}
+
+  <p><a href="{% url 'finance:my_invoices' %}">See my invoices</a></p>
+{% endblock %}

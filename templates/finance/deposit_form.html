@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>{% if deposit %}Edit deposit{% else %}Record a deposit{% endif %}</h1>
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Save</button>
+    {% if deposit %}
+      <a href="{% url 'finance:deposit_detail' deposit.pk %}">Cancel</a>
+    {% else %}
+      <a href="{% url 'finance:deposit_list' %}">Cancel</a>
+    {% endif %}
+  </form>
+{% endblock %}

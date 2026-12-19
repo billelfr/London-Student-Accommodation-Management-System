@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Invoices</h1>
+
+  <form method="get">
+    <input type="text" name="q" value="{{ query }}" placeholder="Invoice number or student...">
+    <select name="residence">
+      <option value="">All residences</option>
+      {% for value, label in residences %}
+        <option value="{{ value }}" {% if selected_residence == value|stringformat:"s" %}selected{% endif %}>
+          {{ label }}
+        </option>
+      {% endfor %}
+    </select>
+    <select name="state">
+      <option value="">All states</option>
+      {% for value, label in states %}
+        <option value="{{ value }}" {% if selected_state == value %}selected{% endif %}>
+          {{ label }}
+        </option>
+      {% endfor %}
+    </select>
+    <label>Due on or before
+      <input type="date" name="due_before" value="{{ due_before }}">
+    </label>
+    <button type="submit">Filter</button>
+    <a href="{% url 'finance:invoice_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+
+  <p>
+    <a href="{% url 'finance:invoice_create' %}">New invoice</a>
+  </p>
+
+  <p>
+    Billed: <strong>{{ totals.billed }}</strong> &middot;
+    Outstanding: <strong>{{ totals.outstanding }}</strong>
+  </p>
+
+  {% if invoices %}
+    <table>
+      <thead>
+        <tr>
+          <th>Invoice</th>
+          <th>Student</th>
+          <th>Accommodation</th>
+          <th>Period</th>
+          <th>Due</th>
+          <th>Total</th>
+          <th>Paid</th>
+          <th>Balance</th>
+          <th>State</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for invoice in invoices %}
+          <tr>
+            <td><a href="{% url 'finance:invoice_detail' invoice.pk %}">{{ invoice.invoice_number }}</a></td>
+            <td>{{ invoice.agreement.booking.student.user.get_full_name|default:invoice.agreement.booking.student.user.email }}</td>
+            <td>{{ invoice.agreement.booking.accommodation.code }}</td>
+            <td>{{ invoice.period_start }} to {{ invoice.period_end }}</td>
+            <td>{{ invoice.due_date }}</td>
+            <td>{{ invoice.total_amount }}</td>
+            <td>{{ invoice.allocated_amount }}</td>
+            <td>{{ invoice.balance }}</td>
+            <td>
+              {% if invoice.is_cancelled %}
+                Cancelled
+              {% elif invoice.balance <= 0 %}
+                Paid
+              {% elif invoice.due_date < today %}
+                Overdue
+              {% elif invoice.allocated_amount > 0 %}
+                Partially paid
+              {% else %}
+                Unpaid
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No invoices found.</p>
+  {% endif %}
+{% endblock %}
