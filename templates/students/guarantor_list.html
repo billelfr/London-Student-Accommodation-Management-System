@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Guarantors</h1>
+
+  <form method="get">
+    <input type="text" name="q" value="{{ query }}" placeholder="Search name, email, relationship...">
+    <button type="submit">Search</button>
+    {% if query %}
+      <a href="{% url 'students:guarantor_list' %}">Clear</a>
+    {% endif %}
+  </form>
+
+  <p>
+    <a href="{% url 'students:guarantor_create' %}">Add guarantor</a>
+    |
+    <button type="button" onclick="window.print()">Print list</button>
+  </p>
+
+  {% if guarantors %}
+    <table>
+      <thead>
+        <tr>
+          <th>Full name</th>
+          <th>Relationship</th>
+          <th>Email</th>
+          <th>Phone</th>
+          <th>Address</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for guarantor in guarantors %}
+          <tr>
+            <td>{{ guarantor.full_name }}</td>
+            <td>{{ guarantor.relationship|default:"-" }}</td>
+            <td>{{ guarantor.email|default:"-" }}</td>
+            <td>{{ guarantor.phone|default:"-" }}</td>
+            <td>{{ guarantor.address|default:"-" }}</td>
+            <td>
+              <a href="{% url 'students:guarantor_edit' guarantor.pk %}">Edit</a>
+              <a href="{% url 'students:guarantor_delete' guarantor.pk %}">Delete</a>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No guarantors found.</p>
+  {% endif %}
+{% endblock %}
+

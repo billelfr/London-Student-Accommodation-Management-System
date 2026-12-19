@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Review Application #{{ application.pk }}</h1>
+  <p>
+    <a href="{% url 'students:staff_application_list' %}">Back to applications</a>
+    {% if application.status == "accepted" %}
+      | <a href="{% url 'bookings:offer_create' application.pk %}">Create booking offer</a>
+    {% endif %}
+  </p>
+
+  <h2>Student &amp; Stay</h2>
+  <dl>
+    <dt>Student</dt>
+    <dd>{{ application.student.user.get_full_name|default:application.student.user.email }} ({{ application.student.user.email }})</dd>
+    <dt>University</dt>
+    <dd>{{ application.student.university|default:"-" }}</dd>
+    <dt>Dates</dt>
+    <dd>{{ application.arrival_date }} to {{ application.end_date }}</dd>
+    <dt>Max budget</dt>
+    <dd>{% if application.max_budget %}&pound;{{ application.max_budget }}{% else %}-{% endif %}</dd>
+    <dt>Preferences</dt>
+    <dd>{{ application.preferences|default:"-" }}</dd>
+    <dt>Current status</dt>
+    <dd>{{ application.get_status_display }}</dd>
+    <dt>Decided by</dt>
+    <dd>{{ application.decided_by|default:"-" }}</dd>
+  </dl>
+
+  <h2>Accommodation Choices</h2>
+  {% if choices %}
+    <ol>
+      {% for choice in choices %}
+        <li>{{ choice.type }} {% if choice.residence %}— {{ choice.residence }}{% endif %} {% if choice.borough %}({{ choice.borough }}){% endif %}</li>
+      {% endfor %}
+    </ol>
+  {% else %}
+    <p>No choices added.</p>
+  {% endif %}
+
+  <h2>Guarantor Checks</h2>
+  {% if guarantor_links %}
+    {% for link in guarantor_links %}
+      <p>
+        <strong>{{ link.guarantor.full_name }}</strong> — {{ link.get_status_display }}
+        {% if link.note %}({{ link.note }}){% endif %}
+      </p>
+      <form method="post" action="{% url 'students:staff_review_guarantor' link.pk %}">
+        {% csrf_token %}
+        {{ review_form.as_p }}
+        <button type="submit">Update check</button>
+      </form>
+    {% endfor %}
+  {% else %}
+    <p>No guarantors linked.</p>
+  {% endif %}
+
+  <h2>Documents</h2>
+  {% if documents %}
+    {% for doc in documents %}
+      <p><strong>{{ doc.doc_type }}</strong> — {{ doc.get_status_display }} ({{ doc.file_path }})</p>
+      <form method="post" action="{% url 'students:staff_review_document' doc.pk %}">
+        {% csrf_token %}
+        <select name="status">
+          {% for value, label in review_form.fields.status.choices %}
+            <option value="{{ value }}" {% if doc.status == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit">Update document</button>
+      </form>
+    {% endfor %}
+  {% else %}
+    <p>No documents uploaded.</p>
+  {% endif %}
+
+  <h2>Decision</h2>
+  <form method="post">
+    {% csrf_token %}
+    {{ decision_form.as_p }}
+    <button type="submit">Save decision</button>
+  </form>
+{% endblock %}
