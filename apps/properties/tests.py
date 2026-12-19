@@ -1,8 +1,55 @@
+"""Schema reconciliation, constraint, deletion, and migration tests for properties (P1-02).
+
+Existing admin tests are preserved alongside Phase 1 database constraint,
+referential integrity, and PostgreSQL migration verification tests.
+Run against PostgreSQL per docs/conventions.md.
+"""
+
+from datetime import date, datetime, timezone as dt_timezone
+from decimal import Decimal
+import io
+
 from django.contrib import admin
-from django.test import SimpleTestCase
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.recorder import MigrationRecorder
+from django.db.models import ProtectedError
+from django.test import SimpleTestCase, TestCase
+
+from apps.bookings.models import Booking
+from apps.operations.models import (
+    Complaint,
+    ComplaintType,
+    IncidentCategory,
+    MaintenanceRequest,
+    UrgencyLevel,
+)
+from apps.students.models import AcademicPeriod, Application, ApplicationChoice, Student
 
 from .admin import AccommodationAdmin, AccommodationFacilityInline
-from .models import Accommodation, AccommodationFacility
+from .models import (
+    Accommodation,
+    AccommodationFacility,
+    AccommodationPhoto,
+    AccommodationType,
+    Building,
+    Facility,
+    FacilityBooking,
+    Flat,
+    Floor,
+    GuarantorPolicy,
+    PeriodUnit,
+    Rate,
+    Residence,
+    SharedFacility,
+    StatusHistory,
+    Unavailability,
+    UnitStatus,
+)
+
+
+User = get_user_model()
 
 
 class AccommodationFacilityAdminTests(SimpleTestCase):
@@ -27,3 +74,624 @@ class AccommodationFacilityAdminTests(SimpleTestCase):
         }
 
         self.assertIn(("accommodation", "facility"), unique_pairs)
+
+
+class PropertyFixtureMixin:
+    """Shared property hierarchy and user fixtures for Phase 1 tests."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.manager = User.objects.create_user(
+            email="prop_manager@example.com",
+            password="StrongPass123!",
+            first_name="Maya",
+            last_name="Patel",
+        )
+        cls.student_user = User.objects.create_user(
+            email="prop_student@example.com",
+            password="StrongPass123!",
+            first_name="Leo",
+            last_name="Grant",
+        )
+        cls.student = Student.objects.create(user=cls.student_user)
+        cls.period = AcademicPeriod.objects.create(
+            name="2026/27",
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 6, 30),
+        )
+        cls.residence = Residence.objects.create(
+            code="PROP-RES-1",
+            name="Bloomsbury Hall",
+            address="10 Gower Street",
+            borough="Camden",
+            postcode="WC1E 6DP",
+            manager=cls.manager,
+        )
+        cls.building = Building.objects.create(
+            residence=cls.residence,
+            name="North Wing",
+        )
+        cls.floor = Floor.objects.create(
+            building=cls.building,
+            floor_number=1,
+        )
+        cls.flat = Flat.objects.create(
+            floor=cls.floor,
+            flat_number="1A",
+        )
+        cls.room_type = AccommodationType.objects.create(
+            name="Ensuite Single",
+            capacity=1,
+        )
+        cls.accommodation = Accommodation.objects.create(
+            code="PROP-RES-1-101",
+            floor=cls.floor,
+            flat=cls.flat,
+            type=cls.room_type,
+            room_number="101",
+            capacity=1,
+        )
+        cls.facility = Facility.objects.create(name="High-Speed Wi-Fi")
+
+
+class PropertyHierarchyAndUniquenessTests(PropertyFixtureMixin, TestCase):
+    def test_residence_code_must_be_unique(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Residence.objects.create(
+                    code="PROP-RES-1",
+                    name="Duplicate Code Hall",
+                    address="11 Gower Street",
+                    borough="Camden",
+                    postcode="WC1E 6DP",
+                )
+
+    def test_accommodation_code_must_be_unique(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Accommodation.objects.create(
+                    code="PROP-RES-1-101",
+                    floor=self.floor,
+                    type=self.room_type,
+                    room_number="102",
+                    capacity=1,
+                )
+
+    def test_facility_name_must_be_unique(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Facility.objects.create(name="High-Speed Wi-Fi")
+
+    def test_floor_number_unique_per_building_allows_zero_negative_and_other_buildings(self):
+        basement = Floor.objects.create(building=self.building, floor_number=-1)
+        ground = Floor.objects.create(building=self.building, floor_number=0)
+        self.assertEqual(basement.floor_number, -1)
+        self.assertEqual(ground.floor_number, 0)
+
+        other_building = Building.objects.create(
+            residence=self.residence,
+            name="South Wing",
+        )
+        other_floor = Floor.objects.create(building=other_building, floor_number=1)
+        self.assertEqual(other_floor.floor_number, 1)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Floor.objects.create(building=self.building, floor_number=1)
+
+    def test_accommodation_facility_pair_is_unique_and_m2m_accessible(self):
+        AccommodationFacility.objects.create(
+            accommodation=self.accommodation,
+            facility=self.facility,
+        )
+        self.assertEqual(list(self.accommodation.facilities.all()), [self.facility])
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                AccommodationFacility.objects.create(
+                    accommodation=self.accommodation,
+                    facility=self.facility,
+                )
+
+
+class PropertyCheckConstraintTests(PropertyFixtureMixin, TestCase):
+    def test_positive_capacity_constraints(self):
+        zero_type = AccommodationType.objects.create(name="Zero Type", capacity=0)
+        self.assertEqual(zero_type.capacity, 0)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                AccommodationType.objects.create(name="Negative Type", capacity=-1)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Accommodation.objects.create(
+                    code="PROP-CAP-NEG",
+                    floor=self.floor,
+                    type=self.room_type,
+                    room_number="197",
+                    capacity=-1,
+                )
+
+    def test_accommodation_type_guarantor_policy_constraint(self):
+        for policy in GuarantorPolicy.values:
+            created = AccommodationType.objects.create(
+                name=f"Type {policy}",
+                capacity=1,
+                guarantor_rule=policy,
+            )
+            self.assertEqual(created.guarantor_rule, policy)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                AccommodationType.objects.create(
+                    name="Invalid Policy Type",
+                    capacity=1,
+                    guarantor_rule="invalid_policy",
+                )
+
+    def test_accommodation_status_constraint(self):
+        for idx, status in enumerate(UnitStatus.values):
+            unit = Accommodation.objects.create(
+                code=f"PROP-STATUS-{idx}",
+                floor=self.floor,
+                type=self.room_type,
+                room_number=f"20{idx}",
+                capacity=1,
+                status=status,
+            )
+            self.assertEqual(unit.status, status)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Accommodation.objects.create(
+                    code="PROP-STATUS-BAD",
+                    floor=self.floor,
+                    type=self.room_type,
+                    room_number="299",
+                    capacity=1,
+                    status="invalid_status",
+                )
+
+    def test_status_history_status_constraint(self):
+        for status in UnitStatus.values:
+            entry = StatusHistory.objects.create(
+                accommodation=self.accommodation,
+                status=status,
+                changed_by=self.manager,
+            )
+            self.assertEqual(entry.status, status)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                StatusHistory.objects.create(
+                    accommodation=self.accommodation,
+                    status="invalid_status",
+                    changed_by=self.manager,
+                )
+
+    def test_rate_constraints(self):
+        for unit in PeriodUnit.values:
+            rate = Rate.objects.create(
+                residence=self.residence,
+                type=self.room_type,
+                academic_period=self.period,
+                unit=unit,
+                amount=Decimal("0.00"),
+                valid_from=date(2026, 9, 1),
+                valid_to=date(2026, 9, 1),
+            )
+            self.assertEqual(rate.unit, unit)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Rate.objects.create(
+                    residence=self.residence,
+                    type=self.room_type,
+                    unit="day",
+                    amount=Decimal("250.00"),
+                    valid_from=date(2026, 9, 1),
+                    valid_to=date(2027, 6, 30),
+                )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Rate.objects.create(
+                    residence=self.residence,
+                    type=self.room_type,
+                    unit=PeriodUnit.WEEK,
+                    amount=Decimal("-1.00"),
+                    valid_from=date(2026, 9, 1),
+                    valid_to=date(2027, 6, 30),
+                )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Rate.objects.create(
+                    residence=self.residence,
+                    type=self.room_type,
+                    unit=PeriodUnit.WEEK,
+                    amount=Decimal("250.00"),
+                    valid_from=date(2026, 9, 10),
+                    valid_to=date(2026, 9, 9),
+                )
+
+    def test_facility_booking_end_after_start_constraint(self):
+        shared = SharedFacility.objects.create(
+            residence=self.residence,
+            facility=self.facility,
+            name="Study Room 1",
+            is_bookable=True,
+        )
+        start = datetime(2026, 10, 1, 10, 0, tzinfo=dt_timezone.utc)
+        end = datetime(2026, 10, 1, 11, 0, tzinfo=dt_timezone.utc)
+
+        booking = FacilityBooking.objects.create(
+            shared_facility=shared,
+            student=self.student,
+            starts_at=start,
+            ends_at=end,
+        )
+        self.assertEqual(booking.ends_at, end)
+
+        for bad_end in (start, datetime(2026, 10, 1, 9, 0, tzinfo=dt_timezone.utc)):
+            with self.assertRaises(IntegrityError):
+                with transaction.atomic():
+                    FacilityBooking.objects.create(
+                        shared_facility=shared,
+                        student=self.student,
+                        starts_at=start,
+                        ends_at=bad_end,
+                    )
+
+    def test_unavailability_end_on_or_after_start_constraint(self):
+        open_ended = Unavailability.objects.create(
+            accommodation=self.accommodation,
+            start_date=date(2026, 11, 1),
+            end_date=None,
+            reason="Ongoing repair",
+        )
+        self.assertIsNone(open_ended.end_date)
+
+        single_day = Unavailability.objects.create(
+            accommodation=self.accommodation,
+            start_date=date(2026, 11, 5),
+            end_date=date(2026, 11, 5),
+            reason="Inspection",
+        )
+        self.assertEqual(single_day.start_date, single_day.end_date)
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Unavailability.objects.create(
+                    accommodation=self.accommodation,
+                    start_date=date(2026, 11, 10),
+                    end_date=date(2026, 11, 9),
+                )
+
+
+class PropertyDeletionPolicyTests(PropertyFixtureMixin, TestCase):
+    def test_deleting_flat_sets_accommodation_flat_null(self):
+        self.flat.delete()
+        self.accommodation.refresh_from_db()
+        self.assertIsNone(self.accommodation.flat)
+
+    def test_accommodation_protects_floor_building_residence_and_type(self):
+        with self.assertRaises(ProtectedError):
+            self.floor.delete()
+        with self.assertRaises(ProtectedError):
+            self.building.delete()
+        with self.assertRaises(ProtectedError):
+            self.residence.delete()
+        with self.assertRaises(ProtectedError):
+            self.room_type.delete()
+
+    def test_residence_cascades_empty_hierarchy_shared_facility_and_rates(self):
+        empty_res = Residence.objects.create(
+            code="PROP-EMPTY",
+            name="Empty Hall",
+            address="20 Gower Street",
+            borough="Camden",
+            postcode="WC1E 6DP",
+        )
+        building = Building.objects.create(residence=empty_res, name="Annex")
+        floor = Floor.objects.create(building=building, floor_number=0)
+        flat = Flat.objects.create(floor=floor, flat_number="G1")
+        shared = SharedFacility.objects.create(
+            residence=empty_res,
+            facility=self.facility,
+            name="Laundry",
+        )
+        rate = Rate.objects.create(
+            residence=empty_res,
+            type=self.room_type,
+            unit=PeriodUnit.WEEK,
+            amount=Decimal("220.00"),
+            valid_from=date(2026, 9, 1),
+            valid_to=date(2027, 6, 30),
+        )
+
+        empty_res.delete()
+
+        self.assertFalse(Building.objects.filter(pk=building.pk).exists())
+        self.assertFalse(Floor.objects.filter(pk=floor.pk).exists())
+        self.assertFalse(Flat.objects.filter(pk=flat.pk).exists())
+        self.assertFalse(SharedFacility.objects.filter(pk=shared.pk).exists())
+        self.assertFalse(Rate.objects.filter(pk=rate.pk).exists())
+
+    def test_facility_deletion_protected_by_shared_facility_but_cascades_room_link(self):
+        extra_facility = Facility.objects.create(name="Balcony")
+        link = AccommodationFacility.objects.create(
+            accommodation=self.accommodation,
+            facility=extra_facility,
+        )
+        extra_facility.delete()
+        self.assertFalse(AccommodationFacility.objects.filter(pk=link.pk).exists())
+
+        SharedFacility.objects.create(
+            residence=self.residence,
+            facility=self.facility,
+            name="Common Room",
+        )
+        with self.assertRaises(ProtectedError):
+            self.facility.delete()
+
+    def test_facility_booking_protects_shared_facility_and_student(self):
+        shared = SharedFacility.objects.create(
+            residence=self.residence,
+            facility=self.facility,
+            name="Gym",
+            is_bookable=True,
+        )
+        FacilityBooking.objects.create(
+            shared_facility=shared,
+            student=self.student,
+            starts_at=datetime(2026, 10, 2, 14, 0, tzinfo=dt_timezone.utc),
+            ends_at=datetime(2026, 10, 2, 15, 0, tzinfo=dt_timezone.utc),
+        )
+        with self.assertRaises(ProtectedError):
+            shared.delete()
+        with self.assertRaises(ProtectedError):
+            self.student.delete()
+
+    def test_set_null_edges_on_user_academic_period_and_maintenance_request(self):
+        temp_user = User.objects.create_user(
+            email="temp_staff@example.com",
+            password="StrongPass123!",
+            first_name="Temp",
+            last_name="Staff",
+        )
+        temp_period = AcademicPeriod.objects.create(
+            name="Summer 2027",
+            start_date=date(2027, 7, 1),
+            end_date=date(2027, 8, 31),
+        )
+        category = IncidentCategory.objects.create(name="Plumbing", target_hours=24)
+        maint_req = MaintenanceRequest.objects.create(
+            request_number="MR-PROP-1",
+            student=self.student,
+            residence=self.residence,
+            accommodation=self.accommodation,
+            category=category,
+            description="Tap leak",
+            urgency=UrgencyLevel.MEDIUM,
+        )
+
+        self.residence.manager = temp_user
+        self.residence.save()
+        history = StatusHistory.objects.create(
+            accommodation=self.accommodation,
+            status=UnitStatus.MAINTENANCE,
+            changed_by=temp_user,
+        )
+        rate = Rate.objects.create(
+            residence=self.residence,
+            type=self.room_type,
+            academic_period=temp_period,
+            unit=PeriodUnit.WEEK,
+            amount=Decimal("240.00"),
+            valid_from=date(2027, 7, 1),
+            valid_to=date(2027, 8, 31),
+        )
+        unavail = Unavailability.objects.create(
+            accommodation=self.accommodation,
+            request=maint_req,
+            start_date=date(2026, 10, 5),
+            end_date=date(2026, 10, 7),
+        )
+
+        temp_user.delete()
+        temp_period.delete()
+        maint_req.delete()
+
+        self.residence.refresh_from_db()
+        history.refresh_from_db()
+        rate.refresh_from_db()
+        unavail.refresh_from_db()
+
+        self.assertIsNone(self.residence.manager)
+        self.assertIsNone(history.changed_by)
+        self.assertIsNone(rate.academic_period)
+        self.assertIsNone(unavail.request)
+
+    def test_accommodation_cascades_children_and_is_protected_by_booking_and_maintenance(self):
+        disposable = Accommodation.objects.create(
+            code="PROP-DISP-1",
+            floor=self.floor,
+            type=self.room_type,
+            room_number="199",
+            capacity=1,
+        )
+        photo = AccommodationPhoto.objects.create(
+            accommodation=disposable,
+            file_path="rooms/199.jpg",
+        )
+        link = AccommodationFacility.objects.create(
+            accommodation=disposable,
+            facility=self.facility,
+        )
+        unavail = Unavailability.objects.create(
+            accommodation=disposable,
+            start_date=date(2026, 12, 1),
+        )
+        history = StatusHistory.objects.create(
+            accommodation=disposable,
+            status=UnitStatus.AVAILABLE,
+        )
+
+        disposable.delete()
+
+        self.assertFalse(AccommodationPhoto.objects.filter(pk=photo.pk).exists())
+        self.assertFalse(AccommodationFacility.objects.filter(pk=link.pk).exists())
+        self.assertFalse(Unavailability.objects.filter(pk=unavail.pk).exists())
+        self.assertFalse(StatusHistory.objects.filter(pk=history.pk).exists())
+
+        Booking.objects.create(
+            student=self.student,
+            accommodation=self.accommodation,
+            start_date=date(2026, 9, 15),
+            end_date=date(2027, 6, 15),
+        )
+        with self.assertRaises(ProtectedError):
+            self.accommodation.delete()
+
+        category = IncidentCategory.objects.create(name="Electrical", target_hours=12)
+        other_room = Accommodation.objects.create(
+            code="PROP-MAINT-1",
+            floor=self.floor,
+            type=self.room_type,
+            room_number="198",
+            capacity=1,
+        )
+        MaintenanceRequest.objects.create(
+            request_number="MR-PROP-2",
+            student=self.student,
+            residence=self.residence,
+            accommodation=other_room,
+            category=category,
+            description="Socket issue",
+            urgency=UrgencyLevel.HIGH,
+        )
+        with self.assertRaises(ProtectedError):
+            other_room.delete()
+
+    def test_cross_app_residence_references_protect_operations_and_set_null_application_choice(self):
+        res = Residence.objects.create(
+            code="PROP-XAPP",
+            name="Cross App Hall",
+            address="30 Gower Street",
+            borough="Camden",
+            postcode="WC1E 6DP",
+        )
+        application = Application.objects.create(
+            student=self.student,
+            arrival_date=date(2026, 9, 15),
+            end_date=date(2027, 6, 15),
+        )
+        choice = ApplicationChoice.objects.create(
+            application=application,
+            choice_rank=1,
+            type=self.room_type,
+            residence=res,
+        )
+        res.delete()
+        choice.refresh_from_db()
+        self.assertIsNone(choice.residence)
+
+        res_ops = Residence.objects.create(
+            code="PROP-OPS",
+            name="Ops Protected Hall",
+            address="31 Gower Street",
+            borough="Camden",
+            postcode="WC1E 6DP",
+        )
+        complaint_type = ComplaintType.objects.create(name="Noise")
+        Complaint.objects.create(
+            student=self.student,
+            residence=res_ops,
+            type=complaint_type,
+            description="Late night noise",
+        )
+        with self.assertRaises(ProtectedError):
+            res_ops.delete()
+
+        res_maint = Residence.objects.create(
+            code="PROP-OPS-MR",
+            name="Maint Protected Hall",
+            address="32 Gower Street",
+            borough="Camden",
+            postcode="WC1E 6DP",
+        )
+        shared = SharedFacility.objects.create(
+            residence=res_maint,
+            facility=self.facility,
+            name="Bike Shed",
+        )
+        category = IncidentCategory.objects.create(name="Security", target_hours=6)
+        MaintenanceRequest.objects.create(
+            request_number="MR-PROP-3",
+            student=self.student,
+            residence=res_maint,
+            shared_facility=shared,
+            category=category,
+            description="Gate lock broken",
+            urgency=UrgencyLevel.HIGH,
+        )
+        with self.assertRaises(ProtectedError):
+            shared.delete()
+        with self.assertRaises(ProtectedError):
+            res_maint.delete()
+
+
+class PropertyPostgreSQLMigrationTests(TestCase):
+    def test_properties_migrations_applied_and_no_model_drift(self):
+        applied = set(
+            MigrationRecorder.Migration.objects.filter(app="properties").values_list(
+                "name", flat=True
+            )
+        )
+        self.assertEqual(
+            applied,
+            {
+                "0001_initial",
+                "0002_initial",
+                "0003_accommodation_accommodation_status_valid_and_more",
+            },
+        )
+
+        out = io.StringIO()
+        call_command("makemigrations", check=True, dry_run=True, stdout=out, verbosity=0)
+
+    def test_postgresql_catalog_contains_expected_property_constraints(self):
+        expected_constraints = {
+            ("properties_residence", "properties_residence_code_key"),
+            ("properties_floor", "unique_floor_per_building"),
+            ("properties_accommodationtype", "accommodation_type_guarantor_policy_valid"),
+            ("properties_accommodationtype", "properties_accommodationtype_capacity_check"),
+            ("properties_accommodation", "properties_accommodation_code_key"),
+            ("properties_accommodation", "accommodation_status_valid"),
+            ("properties_accommodation", "properties_accommodation_capacity_check"),
+            ("properties_facility", "properties_facility_name_key"),
+            ("properties_accommodationfacility", "unique_facility_per_accommodation"),
+            ("properties_facilitybooking", "facility_booking_end_after_start"),
+            ("properties_rate", "rate_valid_to_on_or_after_valid_from"),
+            ("properties_rate", "rate_amount_nonnegative"),
+            ("properties_rate", "rate_period_unit_valid"),
+            ("properties_unavailability", "unavailability_end_on_or_after_start"),
+            ("properties_statushistory", "status_history_status_valid"),
+        }
+
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT t.relname, c.conname
+                FROM pg_constraint c
+                JOIN pg_class t ON c.conrelid = t.oid
+                JOIN pg_namespace n ON n.oid = t.relnamespace
+                WHERE n.nspname = 'public' AND t.relname LIKE 'properties_%';
+                """
+            )
+            found = set(cur.fetchall())
+
+        missing = expected_constraints - found
+        self.assertEqual(missing, set(), f"Missing PostgreSQL constraints: {missing}")
