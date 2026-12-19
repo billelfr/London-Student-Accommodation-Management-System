@@ -23,6 +23,7 @@ from apps.operations.models import (
     ComplaintType,
     IncidentCategory,
     MaintenanceRequest,
+    RequestStatus,
     UrgencyLevel,
 )
 from apps.students.models import AcademicPeriod, Application, ApplicationChoice, Student
@@ -803,6 +804,27 @@ class PropertyManagementViewAndFormTests(PropertyFixtureMixin, TestCase):
 
 
 class PropertyAvailabilityAndPricingTests(PropertyFixtureMixin, TestCase):
+    def test_available_from_and_unit_status_are_respected(self):
+        self.accommodation.available_from = date(2026, 10, 1)
+        self.accommodation.save(update_fields=["available_from"])
+        self.assertFalse(
+            is_available(self.accommodation, date(2026, 9, 30), date(2026, 10, 2))
+        )
+        self.assertTrue(
+            is_available(self.accommodation, date(2026, 10, 1), date(2026, 10, 2))
+        )
+
+        self.accommodation.status = UnitStatus.MAINTENANCE
+        self.accommodation.save(update_fields=["status"])
+        self.assertFalse(
+            is_available(self.accommodation, date(2026, 10, 1), date(2026, 10, 2))
+        )
+        self.accommodation.status = UnitStatus.UNAVAILABLE
+        self.accommodation.save(update_fields=["status"])
+        self.assertFalse(
+            is_available(self.accommodation, date(2026, 10, 1), date(2026, 10, 2))
+        )
+
     def test_invalid_date_ranges_raise_validation_error(self):
         d = date(2026, 9, 10)
         for bad_start, bad_end in ((d, d), (d, d - timedelta(days=1))):
@@ -869,6 +891,31 @@ class PropertyAvailabilityAndPricingTests(PropertyFixtureMixin, TestCase):
         self.assertTrue(is_available(self.accommodation, date(2026, 11, 20), date(2026, 12, 1)))
         self.assertFalse(is_available(self.accommodation, date(2026, 12, 1), date(2026, 12, 5)))
         self.assertFalse(is_available(self.accommodation, date(2027, 3, 1), date(2027, 3, 10)))
+
+    def test_request_linked_unavailability_tracks_active_maintenance_status(self):
+        category = IncidentCategory.objects.create(name="Plumbing", target_hours=24)
+        request = MaintenanceRequest.objects.create(
+            request_number="MAINT-AVAIL-1",
+            student=self.student,
+            residence=self.residence,
+            accommodation=self.accommodation,
+            category=category,
+            description="Leaking pipe",
+            urgency=UrgencyLevel.HIGH,
+            status=RequestStatus.IN_PROGRESS,
+        )
+        Unavailability.objects.create(
+            accommodation=self.accommodation,
+            request=request,
+            start_date=date(2026, 11, 1),
+            reason="Repair in progress",
+        )
+        stay = (date(2026, 11, 10), date(2026, 11, 12))
+        self.assertFalse(is_available(self.accommodation, *stay))
+
+        request.status = RequestStatus.RESOLVED
+        request.save(update_fields=["status"])
+        self.assertTrue(is_available(self.accommodation, *stay))
 
     def test_rate_selection_boundaries_missing_and_overlapping(self):
         general = Rate.objects.create(
@@ -938,4 +985,13 @@ class PropertyAvailabilityAndPricingTests(PropertyFixtureMixin, TestCase):
             estimate_cost(monthly, date(2026, 9, 1), date(2026, 9, 16)),
             Decimal("450.00"),
         )
-    
+        # Full calendar month is billed at the full amount, matching finance.
+        self.assertEqual(
+            estimate_cost(monthly, date(2027, 2, 1), date(2027, 3, 1)),
+            Decimal("900.00"),
+        )
+        # The short final period is prorated against February's 28 days.
+        self.assertEqual(
+            estimate_cost(monthly, date(2027, 2, 1), date(2027, 2, 15)),
+            Decimal("450.00"),
+        )

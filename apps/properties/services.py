@@ -1,21 +1,6 @@
 
 
-from django.core.exceptions import ValidationError
-from django.db import IntegrityError, transaction
-
-from apps.accounts.services import log_action
-
-from .models import (
-    Accommodation,
-    AccommodationFacility,
-    Rate,
-    Residence,
-    StatusHistory,
-    Unavailability,
-    UnitStatus,
-)
-
-
+import calendar
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -26,6 +11,7 @@ from django.utils import timezone
 
 from apps.accounts.services import log_action
 from apps.bookings.models import Booking, BookingStatus
+from apps.operations.models import RequestStatus
 
 from .models import (
     Accommodation,
@@ -39,8 +25,6 @@ from .models import (
 )
 
 MONEY_QUANT = Decimal("0.01")
-DAYS_PER_WEEK = Decimal("7")
-DAYS_PER_MONTH = Decimal("30")
 
 
 def _validate_stay_dates(start_date, end_date):
@@ -56,6 +40,10 @@ def is_available(accommodation, start_date, end_date, *, exclude_booking_id=None
     Read-only: expired offers are ignored without modifying booking state.
     """
     _validate_stay_dates(start_date, end_date)
+    if accommodation.available_from and start_date < accommodation.available_from:
+        return False
+    if accommodation.status in (UnitStatus.MAINTENANCE, UnitStatus.UNAVAILABLE):
+        return False
     now = timezone.now()
 
     blocking_bookings = Booking.objects.filter(
@@ -79,10 +67,24 @@ def is_available(accommodation, start_date, end_date, *, exclude_booking_id=None
     if blocking_bookings.exists():
         return False
 
+    active_maintenance_statuses = (
+        RequestStatus.NEW,
+        RequestStatus.TO_ASSESS,
+        RequestStatus.SCHEDULED,
+        RequestStatus.IN_PROGRESS,
+        RequestStatus.WAITING,
+    )
     blocking_unavailabilities = Unavailability.objects.filter(
         accommodation=accommodation,
         start_date__lt=end_date,
     ).filter(Q(end_date__isnull=True) | Q(end_date__gt=start_date))
+    # Manually recorded unavailability has no request and remains active until
+    # its date range is closed. Request-linked records block only while the
+    # maintenance request is active; resolved, closed, and rejected requests
+    # no longer make the accommodation unavailable.
+    blocking_unavailabilities = blocking_unavailabilities.filter(
+        Q(request__isnull=True) | Q(request__status__in=active_maintenance_statuses)
+    )
 
     return not blocking_unavailabilities.exists()
 
@@ -136,12 +138,11 @@ def estimate_cost(
     *,
     academic_period=None,
 ) -> Decimal:
-    """Estimate stay cost as a Decimal using the rate's explicit week/month unit.
+    """Estimate stay cost using the same billing periods as invoice generation.
 
-    Partial periods are prorated linearly:
-    - week:  amount * nights / 7
-    - month: amount * nights / 30
-    Discounts (discount_percent) are applied before ROUND_HALF_UP to 0.01.
+    Full week/month periods charge the full rate. A short final period is
+    prorated by actual days over the calendar period's length. Each invoice
+    period is rounded half-up to cents, matching finance billing behavior.
     """
     _validate_stay_dates(start_date, end_date)
 
@@ -160,16 +161,36 @@ def estimate_cost(
         if rate is None:
             raise ValidationError("No single rate covers the requested stay.")
 
-    nights = Decimal((end_date - start_date).days)
-    if rate.unit == PeriodUnit.WEEK:
-        total = rate.amount * nights / DAYS_PER_WEEK
-    elif rate.unit == PeriodUnit.MONTH:
-        total = rate.amount * nights / DAYS_PER_MONTH
-    else:
+    if rate.unit not in (PeriodUnit.WEEK, PeriodUnit.MONTH):
         raise ValidationError(f"Unsupported billing unit: {rate.unit}")
 
+    def advance_period(value):
+        if rate.unit == PeriodUnit.WEEK:
+            return value + timedelta(days=7)
+        month_index = value.month - 1 + 1
+        year = value.year + month_index // 12
+        month = month_index % 12 + 1
+        day = min(value.day, calendar.monthrange(year, month)[1])
+        return value.replace(year=year, month=month, day=day)
+
+    discount_factor = Decimal("1")
     if rate.discount_percent is not None:
-        total *= (Decimal("100") - rate.discount_percent) / Decimal("100")
+        discount_factor = (Decimal("100") - rate.discount_percent) / Decimal("100")
+
+    total = Decimal("0.00")
+    period_start = start_date
+    while period_start < end_date:
+        full_end = advance_period(period_start)
+        period_end = min(full_end, end_date)
+        full_days = Decimal((full_end - period_start).days)
+        actual_days = Decimal((period_end - period_start).days)
+        period_amount = rate.amount
+        if actual_days < full_days:
+            period_amount = period_amount * actual_days / full_days
+        total += (period_amount * discount_factor).quantize(
+            MONEY_QUANT, rounding=ROUND_HALF_UP
+        )
+        period_start = full_end
 
     return total.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 

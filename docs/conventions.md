@@ -25,10 +25,13 @@ These signatures are the initial interface contracts. Owners may propose changes
 
 ```python
 is_available(accommodation, start_date, end_date, *, exclude_booking_id=None) -> bool
-estimate_cost(accommodation_or_rate, start_date, end_date) -> Decimal
+select_rate(accommodation, start_date, end_date, *, academic_period=None) -> Rate | None
+estimate_cost(accommodation_or_rate, start_date, end_date, *, academic_period=None) -> Decimal
 ```
 
 Availability uses a half-open stay interval `[start_date, end_date)`, rejects invalid/reversed ranges, and returns unavailable when an offered/confirmed booking or active `Unavailability` overlaps. The booking exclusion constraint remains the final concurrency guard. Cost uses one applicable `Rate` selected by residence, accommodation type, academic period/date validity, and its explicit week/month billing unit; the selection and partial-period rounding rule must be deterministic and tested. Return `Decimal`, never float.
+
+Rate billing periods advance from the stay start: seven days for weekly rates and one clamped calendar month for monthly rates (for example, Jan 31 → Feb 28 → Mar 28). Full periods charge the full rate; a short final period is prorated by actual days divided by that period's full length. Each period is discounted and rounded half-up to cents independently, matching invoice generation. Accommodation is unavailable before `available_from` and while its status is `maintenance` or `unavailable`. Availability date windows are half-open. An unavailability linked to a maintenance request blocks while status is `new`, `to_assess`, `scheduled`, `in_progress`, or `waiting`; `resolved`, `closed`, and `rejected` stop blocking. A manually recorded unavailability (no request) blocks until its date range is closed or the record is removed.
 
 ### Student application readiness (Serine)
 
