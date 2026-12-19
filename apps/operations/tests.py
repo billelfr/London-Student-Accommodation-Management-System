@@ -10,7 +10,6 @@ Constraint violations are database-level, so each is wrapped in its own
 """
 
 from datetime import timedelta
-from unittest import expectedFailure
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -275,6 +274,13 @@ class OperationsDeletionPolicyTests(OperationsFixtureMixin, TestCase):
 
 
 class FavouriteKeyIntegrityTests(TestCase):
+    """Regression cover for finding O-11.
+
+    Migration 0003 left the table with no key at all; migration 0005 restored the
+    composite primary key, so this now asserts live behaviour rather than an
+    expected failure.
+    """
+
     def test_duplicate_feature_key_for_one_user_is_rejected(self):
         user = User.objects.create_user(
             email="favourite_owner@example.com", password="StrongPass123!"
