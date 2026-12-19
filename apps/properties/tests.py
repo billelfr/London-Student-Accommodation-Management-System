@@ -23,6 +23,7 @@ from apps.operations.models import (
     ComplaintType,
     IncidentCategory,
     MaintenanceRequest,
+    RequestStatus,
     UrgencyLevel,
 )
 from apps.students.models import AcademicPeriod, Application, ApplicationChoice, Student
@@ -51,6 +52,12 @@ from django.core.exceptions import ValidationError
 from django.urls import reverse
 from apps.accounts.models import Role
 from .forms import AccommodationForm, RateForm
+
+
+from datetime import timedelta
+from django.utils import timezone
+from apps.bookings.models import BookingStatus
+from .services import estimate_cost, is_available, select_rate
 
 User = get_user_model()
 
@@ -794,4 +801,197 @@ class PropertyManagementViewAndFormTests(PropertyFixtureMixin, TestCase):
             ).exists()
         )
 
-    
+
+
+class PropertyAvailabilityAndPricingTests(PropertyFixtureMixin, TestCase):
+    def test_available_from_and_unit_status_are_respected(self):
+        self.accommodation.available_from = date(2026, 10, 1)
+        self.accommodation.save(update_fields=["available_from"])
+        self.assertFalse(
+            is_available(self.accommodation, date(2026, 9, 30), date(2026, 10, 2))
+        )
+        self.assertTrue(
+            is_available(self.accommodation, date(2026, 10, 1), date(2026, 10, 2))
+        )
+
+        self.accommodation.status = UnitStatus.MAINTENANCE
+        self.accommodation.save(update_fields=["status"])
+        self.assertFalse(
+            is_available(self.accommodation, date(2026, 10, 1), date(2026, 10, 2))
+        )
+        self.accommodation.status = UnitStatus.UNAVAILABLE
+        self.accommodation.save(update_fields=["status"])
+        self.assertFalse(
+            is_available(self.accommodation, date(2026, 10, 1), date(2026, 10, 2))
+        )
+
+    def test_invalid_date_ranges_raise_validation_error(self):
+        d = date(2026, 9, 10)
+        for bad_start, bad_end in ((d, d), (d, d - timedelta(days=1))):
+            with self.assertRaises(ValidationError):
+                is_available(self.accommodation, bad_start, bad_end)
+            with self.assertRaises(ValidationError):
+                select_rate(self.accommodation, bad_start, bad_end)
+            with self.assertRaises(ValidationError):
+                estimate_cost(self.accommodation, bad_start, bad_end)
+
+    def test_adjacent_bookings_allowed_and_overlap_blocked(self):
+        booking = Booking.objects.create(
+            student=self.student,
+            accommodation=self.accommodation,
+            start_date=date(2026, 9, 10),
+            end_date=date(2026, 9, 20),
+            status=BookingStatus.CONFIRMED,
+        )
+        # Adjacent half-open ranges [Sep 1, Sep 10) and [Sep 20, Sep 30) are free
+        self.assertTrue(is_available(self.accommodation, date(2026, 9, 1), date(2026, 9, 10)))
+        self.assertTrue(is_available(self.accommodation, date(2026, 9, 20), date(2026, 9, 30)))
+        # Overlapping is blocked
+        self.assertFalse(is_available(self.accommodation, date(2026, 9, 15), date(2026, 9, 25)))
+        # Excluding self allows re-checking the same booking
+        self.assertTrue(
+            is_available(
+                self.accommodation,
+                date(2026, 9, 10),
+                date(2026, 9, 20),
+                exclude_booking_id=booking.pk,
+            )
+        )
+
+    def test_expired_offer_does_not_block_and_is_not_mutated(self):
+        expired = Booking.objects.create(
+            student=self.student,
+            accommodation=self.accommodation,
+            start_date=date(2026, 10, 1),
+            end_date=date(2026, 10, 15),
+            status=BookingStatus.OFFERED,
+            offer_expires_at=timezone.now() - timedelta(minutes=5),
+        )
+        self.assertTrue(is_available(self.accommodation, date(2026, 10, 5), date(2026, 10, 10)))
+        expired.refresh_from_db()
+        self.assertEqual(expired.status, BookingStatus.OFFERED)
+
+    def test_unavailability_bounded_and_open_ended(self):
+        Unavailability.objects.create(
+            accommodation=self.accommodation,
+            start_date=date(2026, 11, 10),
+            end_date=date(2026, 11, 15),
+            reason="Refurbishment",
+        )
+        self.assertTrue(is_available(self.accommodation, date(2026, 11, 1), date(2026, 11, 10)))
+        self.assertFalse(is_available(self.accommodation, date(2026, 11, 14), date(2026, 11, 20)))
+        self.assertTrue(is_available(self.accommodation, date(2026, 11, 15), date(2026, 11, 20)))
+
+        Unavailability.objects.create(
+            accommodation=self.accommodation,
+            start_date=date(2026, 12, 1),
+            end_date=None,
+            reason="Indefinite closure",
+        )
+        self.assertTrue(is_available(self.accommodation, date(2026, 11, 20), date(2026, 12, 1)))
+        self.assertFalse(is_available(self.accommodation, date(2026, 12, 1), date(2026, 12, 5)))
+        self.assertFalse(is_available(self.accommodation, date(2027, 3, 1), date(2027, 3, 10)))
+
+    def test_request_linked_unavailability_tracks_active_maintenance_status(self):
+        category = IncidentCategory.objects.create(name="Plumbing", target_hours=24)
+        request = MaintenanceRequest.objects.create(
+            request_number="MAINT-AVAIL-1",
+            student=self.student,
+            residence=self.residence,
+            accommodation=self.accommodation,
+            category=category,
+            description="Leaking pipe",
+            urgency=UrgencyLevel.HIGH,
+            status=RequestStatus.IN_PROGRESS,
+        )
+        Unavailability.objects.create(
+            accommodation=self.accommodation,
+            request=request,
+            start_date=date(2026, 11, 1),
+            reason="Repair in progress",
+        )
+        stay = (date(2026, 11, 10), date(2026, 11, 12))
+        self.assertFalse(is_available(self.accommodation, *stay))
+
+        request.status = RequestStatus.RESOLVED
+        request.save(update_fields=["status"])
+        self.assertTrue(is_available(self.accommodation, *stay))
+
+    def test_rate_selection_boundaries_missing_and_overlapping(self):
+        general = Rate.objects.create(
+            residence=self.residence,
+            type=self.room_type,
+            unit=PeriodUnit.WEEK,
+            amount=Decimal("250.00"),
+            valid_from=date(2026, 9, 1),
+            valid_to=date(2027, 6, 30),
+        )
+        narrow_period = Rate.objects.create(
+            residence=self.residence,
+            type=self.room_type,
+            academic_period=self.period,
+            unit=PeriodUnit.WEEK,
+            amount=Decimal("230.00"),
+            valid_from=date(2026, 9, 1),
+            valid_to=date(2026, 12, 31),
+        )
+        # Exact boundary: last night is 2026-12-31 for [2026-09-01, 2027-01-01)
+        self.assertEqual(
+            select_rate(
+                self.accommodation,
+                date(2026, 9, 1),
+                date(2027, 1, 1),
+                academic_period=self.period,
+            ),
+            narrow_period,
+        )
+        # Without academic_period, general rate wins
+        self.assertEqual(
+            select_rate(self.accommodation, date(2026, 9, 1), date(2026, 10, 1)),
+            general,
+        )
+        # Stay extending past all rates returns None
+        self.assertIsNone(
+            select_rate(self.accommodation, date(2026, 9, 1), date(2027, 7, 2))
+        )
+        with self.assertRaises(ValidationError):
+            estimate_cost(self.accommodation, date(2026, 9, 1), date(2027, 7, 2))
+
+    def test_estimate_cost_weekly_monthly_partial_and_discount(self):
+        weekly = Rate.objects.create(
+            residence=self.residence,
+            type=self.room_type,
+            unit=PeriodUnit.WEEK,
+            amount=Decimal("210.00"),
+            valid_from=date(2026, 9, 1),
+            valid_to=date(2027, 6, 30),
+        )
+        # 10 nights at 210/week = 300.00
+        self.assertEqual(
+            estimate_cost(weekly, date(2026, 9, 1), date(2026, 9, 11)),
+            Decimal("300.00"),
+        )
+        monthly = Rate.objects.create(
+            residence=self.residence,
+            type=self.room_type,
+            unit=PeriodUnit.MONTH,
+            amount=Decimal("1000.00"),
+            discount_percent=Decimal("10.00"),
+            valid_from=date(2026, 9, 1),
+            valid_to=date(2027, 6, 30),
+        )
+        # 15 nights at 1000/30 = 500.00, minus 10% = 450.00
+        self.assertEqual(
+            estimate_cost(monthly, date(2026, 9, 1), date(2026, 9, 16)),
+            Decimal("450.00"),
+        )
+        # Full calendar month is billed at the full amount, matching finance.
+        self.assertEqual(
+            estimate_cost(monthly, date(2027, 2, 1), date(2027, 3, 1)),
+            Decimal("900.00"),
+        )
+        # The short final period is prorated against February's 28 days.
+        self.assertEqual(
+            estimate_cost(monthly, date(2027, 2, 1), date(2027, 2, 15)),
+            Decimal("450.00"),
+        )
