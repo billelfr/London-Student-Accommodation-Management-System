@@ -8,6 +8,7 @@ app_name = "finance"
 urlpatterns = [
     path("invoices/", views.invoice_list, name="invoice_list"),
     path("invoices/new/", views.invoice_create, name="invoice_create"),
+    path("invoices/generate/", views.invoice_generate, name="invoice_generate"),
     path("invoices/<int:pk>/", views.invoice_detail, name="invoice_detail"),
     path("invoices/<int:pk>/edit/", views.invoice_edit, name="invoice_edit"),
     path("invoices/<int:pk>/lines/add/", views.invoice_add_line, name="invoice_add_line"),
@@ -27,6 +28,8 @@ urlpatterns = [
     path("deposits/new/", views.deposit_create, name="deposit_create"),
     path("deposits/<int:pk>/", views.deposit_detail, name="deposit_detail"),
     path("deposits/<int:pk>/edit/", views.deposit_edit, name="deposit_edit"),
+    path("deposits/<int:pk>/receive/", views.deposit_receive, name="deposit_receive"),
+    path("deposits/<int:pk>/refund/", views.deposit_refund, name="deposit_refund"),
     path(
         "deposits/<int:pk>/deductions/add/",
         views.deposit_add_deduction,
