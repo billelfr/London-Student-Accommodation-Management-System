@@ -20,6 +20,9 @@
           <a href="{% url 'students:student_list' %}">Students</a>
           <a href="{% url 'students:staff_application_list' %}">Applications</a>
           <a href="{% url 'bookings:booking_list' %}">Bookings</a>
+          <a href="{% url 'properties:residence_list' %}">Residences</a>
+          <a href="{% url 'properties:accommodation_list' %}">Accommodations</a>
+          <a href="{% url 'properties:rate_list' %}">Rates</a>
         {% endif %}
         {% if user.is_superuser or user.role and user.role.name == 'finance' or user.role and user.role.name == 'manager' %}
           <a href="{% url 'finance:invoice_list' %}">Finance</a>

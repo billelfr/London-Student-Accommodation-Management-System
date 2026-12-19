@@ -47,7 +47,10 @@ from .models import (
     Unavailability,
     UnitStatus,
 )
-
+from django.core.exceptions import ValidationError
+from django.urls import reverse
+from apps.accounts.models import Role
+from .forms import AccommodationForm, RateForm
 
 User = get_user_model()
 
@@ -695,3 +698,100 @@ class PropertyPostgreSQLMigrationTests(TestCase):
 
         missing = expected_constraints - found
         self.assertEqual(missing, set(), f"Missing PostgreSQL constraints: {missing}")
+
+
+
+class PropertyManagementViewAndFormTests(PropertyFixtureMixin, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        officer_role, _ = Role.objects.get_or_create(name="accommodation_officer")
+        student_role, _ = Role.objects.get_or_create(name="student")
+        cls.officer = User.objects.create_user(
+            email="prop_officer@example.com",
+            password="StrongPass123!",
+            role=officer_role,
+        )
+        cls.student_user.role = student_role
+        cls.student_user.save(update_fields=["role"])
+
+    def test_staff_required_for_property_management_views(self):
+        # Anonymous redirects to login
+        self.assertEqual(
+            self.client.get(reverse("properties:residence_list")).status_code, 302
+        )
+        # Student denied (403)
+        self.client.force_login(self.student_user)
+        for name in (
+            "properties:residence_list",
+            "properties:residence_create",
+            "properties:accommodation_list",
+            "properties:accommodation_create",
+            "properties:rate_list",
+        ):
+            self.assertEqual(self.client.get(reverse(name)).status_code, 403)
+
+    def test_accommodation_form_rejects_mismatched_flat_and_zero_capacity(self):
+        other_floor = Floor.objects.create(building=self.building, floor_number=2)
+        other_flat = Flat.objects.create(floor=other_floor, flat_number="2A")
+
+        form = AccommodationForm(
+            data={
+                "code": "PROP-BAD-1",
+                "floor": self.floor.pk,
+                "flat": other_flat.pk,
+                "type": self.room_type.pk,
+                "room_number": "109",
+                "capacity": 0,
+                "status": UnitStatus.AVAILABLE,
+            }
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("flat", form.errors)
+        self.assertIn("capacity", form.errors)
+
+    def test_rate_form_rejects_invalid_discount_and_negative_deposit(self):
+        form = RateForm(
+            data={
+                "residence": self.residence.pk,
+                "type": self.room_type.pk,
+                "unit": PeriodUnit.WEEK,
+                "amount": "250.00",
+                "deposit_amount": "-10.00",
+                "discount_percent": "120.00",
+                "valid_from": "2026-09-01",
+                "valid_to": "2027-06-30",
+            }
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("deposit_amount", form.errors)
+        self.assertIn("discount_percent", form.errors)
+
+    def test_officer_can_search_and_filter_accommodations_and_update_status(self):
+        self.client.force_login(self.officer)
+        resp = self.client.get(
+            reverse("properties:accommodation_list"),
+            {"q": "PROP-RES-1-101", "status": UnitStatus.AVAILABLE},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "PROP-RES-1-101")
+
+        status_resp = self.client.post(
+            reverse("properties:accommodation_change_status", args=[self.accommodation.pk]),
+            {"status": UnitStatus.MAINTENANCE},
+        )
+        self.assertRedirects(
+            status_resp,
+            reverse("properties:accommodation_detail", args=[self.accommodation.pk]),
+        )
+        self.accommodation.refresh_from_db()
+        self.assertEqual(self.accommodation.status, UnitStatus.MAINTENANCE)
+        self.assertTrue(
+            StatusHistory.objects.filter(
+                accommodation=self.accommodation,
+                status=UnitStatus.MAINTENANCE,
+                changed_by=self.officer,
+            ).exists()
+        )
+
+    

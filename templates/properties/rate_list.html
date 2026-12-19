@@ -1,0 +1,39 @@
+ {% extends "base.html" %}
+{% block content %}
+  <h1>Rates</h1>
+  <form method="get">
+    <select name="residence">
+      <option value="">All residences</option>
+      {% for r in residences %}
+        <option value="{{ r.pk }}" {% if selected_residence == r.pk|stringformat:"s" %}selected{% endif %}>{{ r.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="type">
+      <option value="">All types</option>
+      {% for t in types %}
+        <option value="{{ t.pk }}" {% if selected_type == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.name }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+    <a href="{% url 'properties:rate_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+  <p><a href="{% url 'properties:rate_create' %}">Add rate</a></p>
+  {% if rates %}
+    <table>
+      <thead><tr><th>Residence</th><th>Type</th><th>Period</th><th>Unit</th><th>Amount</th><th>Valid</th></tr></thead>
+      <tbody>
+        {% for rate in rates %}
+          <tr>
+            <td>{{ rate.residence.name }}</td>
+            <td>{{ rate.type.name }}</td>
+            <td>{{ rate.academic_period|default:"-" }}</td>
+            <td>{{ rate.get_unit_display }}</td>
+            <td>&pound;{{ rate.amount }}</td>
+            <td>{{ rate.valid_from }} to {{ rate.valid_to }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}<p>No rates found.</p>{% endif %}
+{% endblock %}

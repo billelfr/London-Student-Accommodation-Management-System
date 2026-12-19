@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>{{ accommodation.code }} — {{ accommodation.get_status_display }}</h1>
+  <p>
+    <a href="{% url 'properties:accommodation_list' %}">Back to accommodations</a> |
+    <a href="{% url 'properties:accommodation_edit' accommodation.pk %}">Edit</a> |
+    <a href="{% url 'properties:unavailability_create' %}?accommodation={{ accommodation.pk }}">Record unavailability</a>
+  </p>
+  <dl>
+    <dt>Residence</dt><dd>{{ accommodation.floor.building.residence.name }}</dd>
+    <dt>Building / Floor / Flat</dt><dd>{{ accommodation.floor.building.name }} / Floor {{ accommodation.floor.floor_number }}{% if accommodation.flat %} / Flat {{ accommodation.flat.flat_number }}{% endif %}</dd>
+    <dt>Room</dt><dd>{{ accommodation.room_number }}</dd>
+    <dt>Type</dt><dd>{{ accommodation.type.name }}</dd>
+    <dt>Capacity</dt><dd>{{ accommodation.capacity }}</dd>
+    <dt>Reference weekly rate</dt><dd>{% if accommodation.reference_weekly_rate %}&pound;{{ accommodation.reference_weekly_rate }}{% else %}-{% endif %}</dd>
+  </dl>
+  <h2>Change Status</h2>
+  <form method="post" action="{% url 'properties:accommodation_change_status' accommodation.pk %}">
+    {% csrf_token %}
+    {{ status_form.as_p }}
+    <button type="submit">Update status</button>
+  </form>
+  <h2>Facilities</h2>
+  <ul>{% for f in accommodation.facilities.all %}<li>{{ f.name }}</li>{% empty %}<li>None</li>{% endfor %}</ul>
+  <h2>Unavailabilities</h2>
+  <ul>{% for u in accommodation.unavailabilities.all %}<li>{{ u.start_date }} to {{ u.end_date|default:"ongoing" }} — {{ u.reason|default:"-" }}</li>{% empty %}<li>None</li>{% endfor %}</ul>
+  <h2>Status History</h2>
+  <ul>{% for h in accommodation.status_history.all %}<li>{{ h.changed_at }}: {{ h.get_status_display }} ({{ h.changed_by|default:"system" }})</li>{% empty %}<li>No history</li>{% endfor %}</ul>
+{% endblock %}
