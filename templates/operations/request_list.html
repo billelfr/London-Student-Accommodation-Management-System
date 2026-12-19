@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Maintenance requests</h1>
+
+  <form method="get">
+    <input type="text" name="q" value="{{ query }}" placeholder="Number, student, room or text...">
+    <select name="residence">
+      <option value="">All residences</option>
+      {% for value, label in residences %}
+        <option value="{{ value }}" {% if selected_residence == value|stringformat:"s" %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="category">
+      <option value="">All categories</option>
+      {% for category in categories %}
+        <option value="{{ category.pk }}" {% if selected_category == category.pk|stringformat:"s" %}selected{% endif %}>{{ category.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="urgency">
+      <option value="">All urgencies</option>
+      {% for value, label in urgencies %}
+        <option value="{{ value }}" {% if selected_urgency == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for value, label in statuses %}
+        <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="technician">
+      <option value="">Any technician</option>
+      {% for value, label in technicians %}
+        <option value="{{ value }}" {% if selected_technician == value|stringformat:"s" %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="state">
+      <option value="">Any state</option>
+      {% for value, label in states %}
+        <option value="{{ value }}" {% if selected_state == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Filter</button>
+    <a href="{% url 'operations:request_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+
+  {% if requests %}
+    <table>
+      <thead>
+        <tr>
+          <th>Number</th>
+          <th>Student</th>
+          <th>Location</th>
+          <th>Category</th>
+          <th>Urgency</th>
+          <th>Status</th>
+          <th>Reported</th>
+          <th>Target</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in requests %}
+          <tr>
+            <td><a href="{% url 'operations:request_detail' item.pk %}">{{ item.request_number }}</a></td>
+            <td>{{ item.student.user.get_full_name|default:item.student.user.email }}</td>
+            <td>
+              {% if item.accommodation %}{{ item.accommodation.code }}
+              {% elif item.shared_facility %}{{ item.shared_facility.name }}
+              {% else %}{{ item.residence.name }}{% endif %}
+            </td>
+            <td>{{ item.category.name }}</td>
+            <td>{{ item.get_urgency_display }}</td>
+            <td>{{ item.get_status_display }}</td>
+            <td>{{ item.created_at|date:"Y-m-d H:i" }}</td>
+            <td>
+              {{ item.deadline|date:"Y-m-d H:i" }}
+              {% if item.deadline < now and item.status != "resolved" and item.status != "closed" and item.status != "rejected" %}
+                <strong>overdue</strong>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No maintenance requests found.</p>
+  {% endif %}
+{% endblock %}

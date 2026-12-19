@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Accommodations</h1>
+  <form method="get">
+    <input type="text" name="q" value="{{ query }}" placeholder="Search code, room, building, residence...">
+    <select name="residence">
+      <option value="">All residences</option>
+      {% for r in residences %}
+        <option value="{{ r.pk }}" {% if selected_residence == r.pk|stringformat:"s" %}selected{% endif %}>{{ r.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="type">
+      <option value="">All types</option>
+      {% for t in types %}
+        <option value="{{ t.pk }}" {% if selected_type == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for val, label in statuses %}
+        <option value="{{ val }}" {% if selected_status == val %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <label><input type="checkbox" name="is_accessible" value="true" {% if selected_accessible == "true" %}checked{% endif %}> Accessible</label>
+    <label><input type="checkbox" name="private_bathroom" value="true" {% if selected_private_bath == "true" %}checked{% endif %}> En-suite</label>
+    <button type="submit">Filter</button>
+    <a href="{% url 'properties:accommodation_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+  <p>
+    <a href="{% url 'properties:accommodation_create' %}">Add accommodation</a> |
+    <a href="{% url 'properties:unavailability_create' %}">Record unavailability</a>
+  </p>
+  {% if accommodations %}
+    <table>
+      <thead><tr><th>Code</th><th>Residence</th><th>Room</th><th>Type</th><th>Capacity</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for a in accommodations %}
+          <tr>
+            <td>{{ a.code }}</td>
+            <td>{{ a.floor.building.residence.name }}</td>
+            <td>{{ a.room_number }}</td>
+            <td>{{ a.type.name }}</td>
+            <td>{{ a.capacity }}</td>
+            <td>{{ a.get_status_display }}</td>
+            <td><a href="{% url 'properties:accommodation_detail' a.pk %}">View</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}<p>No accommodations found.</p>{% endif %}
+{% endblock %}

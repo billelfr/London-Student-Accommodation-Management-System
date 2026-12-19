@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Invoice {{ invoice.invoice_number }}</h1>
+
+  <p><a href="{% url 'finance:invoice_list' %}">Back to invoices</a></p>
+
+  <table>
+    <tr><th>Agreement</th><td>{{ invoice.agreement }}</td></tr>
+    <tr><th>Student</th><td>{{ invoice.agreement.booking.student.user.get_full_name|default:invoice.agreement.booking.student.user.email }}</td></tr>
+    <tr><th>Accommodation</th><td>{{ invoice.agreement.booking.accommodation }}</td></tr>
+    <tr><th>Period</th><td>{{ invoice.period_start }} to {{ invoice.period_end }}</td></tr>
+    <tr><th>Due</th><td>{{ invoice.due_date }}</td></tr>
+    <tr><th>Issued</th><td>{{ invoice.issued_at|default:"Not issued" }}</td></tr>
+    <tr><th>Total</th><td>{{ invoice.total_amount }}</td></tr>
+    <tr><th>Allocated</th><td>{{ invoice.allocated_amount }}</td></tr>
+    <tr><th>Balance</th><td><strong>{{ invoice.balance }}</strong></td></tr>
+    <tr><th>Cancelled</th><td>{{ invoice.is_cancelled|yesno:"Yes,No" }}</td></tr>
+  </table>
+
+  <h2>Lines</h2>
+  {% if lines %}
+    <table>
+      <thead><tr><th>Label</th><th>Amount</th>{% if editable %}<th></th>{% endif %}</tr></thead>
+      <tbody>
+        {% for line in lines %}
+          <tr>
+            <td>{{ line.label }}</td>
+            <td>{{ line.amount }}</td>
+            {% if editable %}
+              <td>
+                <form method="post" action="{% url 'finance:invoice_remove_line' invoice.pk line.pk %}" style="display:inline">
+                  {% csrf_token %}
+                  <button type="submit">Remove</button>
+                </form>
+              </td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No lines yet.</p>
+  {% endif %}
+
+  {% if editable %}
+    <h3>Add a line</h3>
+    <form method="post" action="{% url 'finance:invoice_add_line' invoice.pk %}">
+      {% csrf_token %}
+      {{ line_form.as_p }}
+      <button type="submit">Add line</button>
+    </form>
+
+    <p>
+      <a href="{% url 'finance:invoice_edit' invoice.pk %}">Edit invoice</a>
+    </p>
+    <form method="post" action="{% url 'finance:invoice_issue' invoice.pk %}" style="display:inline">
+      {% csrf_token %}
+      <button type="submit">Issue invoice</button>
+    </form>
+  {% else %}
+    <p><em>This invoice is issued or cancelled and can no longer be edited.</em></p>
+  {% endif %}
+
+  {% if not invoice.is_cancelled %}
+    <form method="post" action="{% url 'finance:invoice_cancel' invoice.pk %}" style="display:inline">
+      {% csrf_token %}
+      <button type="submit">Cancel invoice</button>
+    </form>
+  {% endif %}
+
+  <h2>Payments allocated</h2>
+  {% if allocations %}
+    <table>
+      <thead><tr><th>Receipt</th><th>Amount</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for allocation in allocations %}
+          <tr>
+            <td><a href="{% url 'finance:payment_detail' allocation.payment.pk %}">{{ allocation.payment.receipt_number }}</a></td>
+            <td>{{ allocation.amount }}</td>
+            <td>{% if allocation.payment.cancelled_at %}Cancelled{% else %}Active{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No payments allocated to this invoice.</p>
+  {% endif %}
+
+  <button type="button" onclick="window.print()">Print invoice</button>
+{% endblock %}

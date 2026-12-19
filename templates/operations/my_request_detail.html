@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Request {{ request_obj.request_number }}</h1>
+
+  <p><a href="{% url 'operations:my_requests' %}">Back to my requests</a></p>
+
+  <table>
+    <tr><th>Residence</th><td>{{ request_obj.residence.name }}</td></tr>
+    <tr><th>Location</th>
+      <td>
+        {% if request_obj.accommodation %}{{ request_obj.accommodation }}
+        {% elif request_obj.shared_facility %}{{ request_obj.shared_facility.name }}
+        {% else %}Not specified{% endif %}
+      </td>
+    </tr>
+    <tr><th>Category</th><td>{{ request_obj.category.name }}</td></tr>
+    <tr><th>Urgency</th><td>{{ request_obj.get_urgency_display }}</td></tr>
+    <tr><th>Status</th><td>{{ request_obj.get_status_display }}</td></tr>
+    <tr><th>Reported</th><td>{{ request_obj.created_at }}</td></tr>
+    <tr><th>Resolved</th><td>{{ request_obj.resolved_at|default:"Not yet" }}</td></tr>
+  </table>
+
+  <h2>What you reported</h2>
+  <p>{{ request_obj.description|linebreaks }}</p>
+{% endblock %}

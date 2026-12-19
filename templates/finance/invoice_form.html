@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>{% if invoice %}Edit invoice {{ invoice.invoice_number }}{% else %}New invoice{% endif %}</h1>
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Save</button>
+    {% if invoice %}
+      <a href="{% url 'finance:invoice_detail' invoice.pk %}">Cancel</a>
+    {% else %}
+      <a href="{% url 'finance:invoice_list' %}">Cancel</a>
+    {% endif %}
+  </form>
+{% endblock %}

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Raise a complaint</h1>
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Submit complaint</button>
+    <a href="{% url 'operations:my_complaints' %}">Cancel</a>
+  </form>
+{% endblock %}

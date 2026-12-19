@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Complaint #{{ complaint.pk }}</h1>
+
+  <p><a href="{% url 'operations:complaint_list' %}">Back to complaints</a></p>
+
+  <table>
+    <tr><th>Student</th><td>{{ complaint.student.user.get_full_name|default:complaint.student.user.email }}</td></tr>
+    <tr><th>Residence</th><td>{{ complaint.residence.name }}</td></tr>
+    <tr><th>Type</th><td>{{ complaint.type.name }}</td></tr>
+    <tr><th>Status</th><td>{{ complaint.get_status_display }}</td></tr>
+    <tr><th>Handled by</th><td>{{ complaint.handled_by.email|default:"Nobody yet" }}</td></tr>
+    <tr><th>Raised</th><td>{{ complaint.created_at }}</td></tr>
+    <tr><th>Resolved</th><td>{{ complaint.resolved_at|default:"-" }}</td></tr>
+  </table>
+
+  <h2>What the student reported</h2>
+  <p>{{ complaint.description|linebreaks }}</p>
+
+  <h2>Respond</h2>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Save response</button>
+  </form>
+
+  <button type="button" onclick="window.print()">Print</button>
+{% endblock %}

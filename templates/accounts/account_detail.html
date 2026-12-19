@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Account: {{ account.email }}</h1>
+  <dl>
+    <dt>Email</dt><dd>{{ account.email }}</dd>
+    <dt>Name</dt><dd>{{ account.first_name }} {{ account.last_name }}</dd>
+    <dt>Phone</dt><dd>{{ account.phone|default:"-" }}</dd>
+    <dt>Role</dt><dd>{{ account.role|default:"-" }}</dd>
+    <dt>Status</dt><dd>{% if account.is_active %}Active{% else %}Inactive{% endif %}</dd>
+  </dl>
+  <p><a href="{% url 'accounts:account_update' account.pk %}">Edit account</a></p>
+  <form method="post" action="{% url 'accounts:account_toggle_active' account.pk %}">
+    {% csrf_token %}
+    {% if account.is_active %}
+      <button type="submit">Deactivate account</button>
+    {% else %}
+      <button type="submit">Activate account</button>
+    {% endif %}
+  </form>
+{% endblock %}

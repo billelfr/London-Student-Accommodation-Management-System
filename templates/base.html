@@ -14,10 +14,30 @@
           <a href="{% url 'students:guarantor_list' %}">Guarantors</a>
           <a href="{% url 'students:application_list' %}">Applications</a>
           <a href="{% url 'bookings:my_bookings' %}">Bookings</a>
-        {% elif user.is_superuser or user.role and user.role.name in 'accommodation_officer,residence_manager,manager' %}
+          <a href="{% url 'finance:my_invoices' %}">Invoices</a>
+          <a href="{% url 'operations:my_requests' %}">Maintenance</a>
+        {% elif user.is_superuser or user.role and user.role.name == 'accommodation_officer' or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
           <a href="{% url 'students:student_list' %}">Students</a>
           <a href="{% url 'students:staff_application_list' %}">Applications</a>
           <a href="{% url 'bookings:booking_list' %}">Bookings</a>
+          <a href="{% url 'properties:residence_list' %}">Residences</a>
+          <a href="{% url 'properties:accommodation_list' %}">Accommodations</a>
+          <a href="{% url 'properties:rate_list' %}">Rates</a>
+        {% endif %}
+        {% if user.is_superuser or user.role and user.role.name == 'finance' or user.role and user.role.name == 'manager' %}
+          <a href="{% url 'finance:invoice_list' %}">Finance</a>
+          <a href="{% url 'finance:payment_list' %}">Payments</a>
+          <a href="{% url 'finance:deposit_list' %}">Deposits</a>
+        {% endif %}
+        {% if user.is_superuser or user.role and user.role.name == 'maintenance' or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
+          <a href="{% url 'operations:request_list' %}">Maintenance</a>
+        {% endif %}
+        {% if user.is_superuser or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
+          <a href="{% url 'operations:complaint_list' %}">Complaints</a>
+        {% endif %}
+        {% if user.is_superuser or user.role and user.role.name == 'manager' %}
+          <a href="{% url 'accounts:account_list' %}">Accounts</a>
+          <a href="{% url 'accounts:role_list' %}">Roles</a>
         {% endif %}
         <span>{{ user.email }}</span>
         <form action="{% url 'logout' %}" method="post" style="display:inline">

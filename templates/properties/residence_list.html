@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Residences</h1>
+  <form method="get">
+    <input type="text" name="q" value="{{ query }}" placeholder="Search code, name, address, postcode...">
+    <select name="borough">
+      <option value="">All boroughs</option>
+      {% for b in boroughs %}
+        <option value="{{ b }}" {% if selected_borough == b %}selected{% endif %}>{{ b }}</option>
+      {% endfor %}
+    </select>
+    <select name="is_active">
+      <option value="">All</option>
+      <option value="true" {% if selected_active == "true" %}selected{% endif %}>Active</option>
+      <option value="false" {% if selected_active == "false" %}selected{% endif %}>Inactive</option>
+    </select>
+    <button type="submit">Filter</button>
+    <a href="{% url 'properties:residence_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+  <p><a href="{% url 'properties:residence_create' %}">Add residence</a></p>
+  {% if residences %}
+    <table>
+      <thead><tr><th>Code</th><th>Name</th><th>Borough</th><th>Postcode</th><th>Manager</th><th>Active</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for r in residences %}
+          <tr>
+            <td>{{ r.code }}</td>
+            <td>{{ r.name }}</td>
+            <td>{{ r.borough }}</td>
+            <td>{{ r.postcode }}</td>
+            <td>{{ r.manager|default:"-" }}</td>
+            <td>{{ r.is_active|yesno:"Yes,No" }}</td>
+            <td><a href="{% url 'properties:residence_edit' r.pk %}">Edit</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}<p>No residences found.</p>{% endif %}
+{% endblock %}
