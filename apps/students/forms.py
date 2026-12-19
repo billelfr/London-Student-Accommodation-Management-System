@@ -144,6 +144,8 @@ class ApplicationDecisionForm(forms.Form):
         cleaned_data = super().clean()
         status = cleaned_data.get("status")
         reason = (cleaned_data.get("decision_reason") or "").strip()
+        if "decision_reason" in cleaned_data:
+            cleaned_data["decision_reason"] = reason
         if status == ApplicationStatus.REJECTED and not reason:
             self.add_error(
                 "decision_reason",

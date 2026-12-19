@@ -554,24 +554,6 @@ def staff_application_detail(request, pk):
 
 @login_required
 @role_required(*STAFF_ROLES)
-def staff_review_document(request, pk):
-    document = get_object_or_404(Document, pk=pk)
-    if request.method == "POST":
-        form = CheckStatusReviewForm(request.POST)
-        if form.is_valid():
-            review_document(
-                document,
-                staff_user=request.user,
-                status=form.cleaned_data["status"],
-            )
-            messages.success(request, "Document status updated.")
-    if document.application_id:
-        return redirect("students:staff_application_detail", pk=document.application_id)
-    return redirect("students:staff_application_list")
-
-
-@login_required
-@role_required(*STAFF_ROLES)
 @require_POST
 def staff_review_document(request, pk):
     document = get_object_or_404(Document, pk=pk)

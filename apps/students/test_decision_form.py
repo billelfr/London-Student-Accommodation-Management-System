@@ -23,10 +23,14 @@ class ApplicationDecisionFormTests(SimpleTestCase):
         form = ApplicationDecisionForm(
             data={
                 "status": ApplicationStatus.REJECTED,
-                "decision_reason": "Missing proof of enrolment.",
+                "decision_reason": "  Missing proof of enrolment.  ",
             }
         )
         self.assertTrue(form.is_valid())
+        self.assertEqual(
+            form.cleaned_data["decision_reason"],
+            "Missing proof of enrolment.",
+        )
 
     def test_acceptance_without_reason_is_valid(self):
         form = ApplicationDecisionForm(
