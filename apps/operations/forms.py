@@ -9,7 +9,8 @@ from .models import Complaint, MaintenanceRequest, RequestStatus, WorkOrder
 
 User = get_user_model()
 
-TECHNICIAN_ROLE = "maintenance_technician"
+# Matches `manage.py seed_roles`; WorkOrderForm uses it to list assignable staff.
+TECHNICIAN_ROLE = "maintenance"
 
 
 def request_number():

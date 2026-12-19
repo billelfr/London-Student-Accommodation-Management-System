@@ -13,6 +13,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
@@ -350,13 +351,16 @@ class FinanceViewFixtureMixin(FinanceFixtureMixin):
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
-        cls.finance_role, _ = Role.objects.get_or_create(name="finance_officer")
+        # Seed through the real command rather than inventing names: if the roles
+        # the views check ever drift from `seed_roles`, these lookups fail loudly.
+        call_command("seed_roles")
+        cls.finance_role = Role.objects.get(name="finance")
         cls.finance_officer = User.objects.create_user(
             email="finance_agent@example.com",
             password="StrongPass123!",
             role=cls.finance_role,
         )
-        cls.officer_role, _ = Role.objects.get_or_create(name="accommodation_officer")
+        cls.officer_role = Role.objects.get(name="accommodation_officer")
         cls.accommodation_officer = User.objects.create_user(
             email="admissions@example.com",
             password="StrongPass123!",

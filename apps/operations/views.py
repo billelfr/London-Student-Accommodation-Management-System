@@ -36,9 +36,9 @@ from .models import (
 )
 
 
-# Provisional until the lead ratifies role names in P2-03. Technicians deliberately
-# have no access to complaints; complaints are a residence-management matter.
-MAINTENANCE_ROLES = ("maintenance_technician", "residence_manager", "manager")
+# Must match the names created by `manage.py seed_roles`. The maintenance role
+# deliberately has no access to complaints; those are a residence-management matter.
+MAINTENANCE_ROLES = ("maintenance", "residence_manager", "manager")
 COMPLAINT_ROLES = ("residence_manager", "manager")
 
 OPEN_STATUSES = (
@@ -217,9 +217,11 @@ def _residence_choices():
 def _technician_choices():
     from django.contrib.auth import get_user_model
 
+    from .forms import TECHNICIAN_ROLE
+
     return (
         get_user_model()
-        .objects.filter(role__name="maintenance_technician")
+        .objects.filter(role__name=TECHNICIAN_ROLE)
         .order_by("email")
         .values_list("id", "email")
     )

@@ -13,6 +13,7 @@ from datetime import timedelta
 from unittest import expectedFailure
 
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
 from django.test import TestCase
@@ -365,21 +366,22 @@ class OperationsViewFixtureMixin(OperationsFixtureMixin):
     @classmethod
     def setUpTestData(cls):
         super().setUpTestData()
-        cls.manager_role, _ = Role.objects.get_or_create(name="residence_manager")
+        # Seed through the real command rather than inventing names: if the roles
+        # the views check ever drift from `seed_roles`, these lookups fail loudly.
+        call_command("seed_roles")
+        cls.manager_role = Role.objects.get(name="residence_manager")
         cls.manager = User.objects.create_user(
             email="res_manager@example.com",
             password="StrongPass123!",
             role=cls.manager_role,
         )
-        cls.technician_role, _ = Role.objects.get_or_create(
-            name="maintenance_technician"
-        )
+        cls.technician_role = Role.objects.get(name="maintenance")
         cls.technician = User.objects.create_user(
             email="plumber@example.com",
             password="StrongPass123!",
             role=cls.technician_role,
         )
-        cls.finance_role, _ = Role.objects.get_or_create(name="finance_officer")
+        cls.finance_role = Role.objects.get(name="finance")
         cls.finance_officer = User.objects.create_user(
             email="ops_finance@example.com",
             password="StrongPass123!",

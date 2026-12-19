@@ -21,12 +21,12 @@
           <a href="{% url 'students:staff_application_list' %}">Applications</a>
           <a href="{% url 'bookings:booking_list' %}">Bookings</a>
         {% endif %}
-        {% if user.is_superuser or user.role and user.role.name in 'finance_officer,manager' %}
+        {% if user.is_superuser or user.role and user.role.name in 'finance,manager' %}
           <a href="{% url 'finance:invoice_list' %}">Finance</a>
           <a href="{% url 'finance:payment_list' %}">Payments</a>
           <a href="{% url 'finance:deposit_list' %}">Deposits</a>
         {% endif %}
-        {% if user.is_superuser or user.role and user.role.name in 'maintenance_technician,residence_manager,manager' %}
+        {% if user.is_superuser or user.role and user.role.name in 'maintenance,residence_manager,manager' %}
           <a href="{% url 'operations:request_list' %}">Maintenance</a>
         {% endif %}
         {% if user.is_superuser or user.role and user.role.name in 'residence_manager,manager' %}

@@ -1,4 +1,4 @@
-from decimal import Decimal
+﻿from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -25,9 +25,9 @@ from .forms import (
 from .models import Deposit, Invoice, InvoiceLine, Payment, PaymentAllocation
 
 
-# Role names are provisional until the lead ratifies them in P2-03; they are declared
-# once here so a rename stays cheap.
-FINANCE_ROLES = ("finance_officer", "manager")
+# Must match the names created by `manage.py seed_roles`; the tests seed through that
+# command so the two cannot drift apart unnoticed.
+FINANCE_ROLES = ("finance", "manager")
 
 MONEY = DecimalField(max_digits=12, decimal_places=2)
 ZERO = Value(Decimal("0.00"), output_field=MONEY)
