@@ -7,6 +7,8 @@ from django.utils import timezone
 
 from apps.agreements.models import InspectionItem
 
+from .services import payment_unapplied
+
 from .models import (
     Deposit,
     DepositDeduction,
@@ -196,10 +198,7 @@ class PaymentAllocationForm(forms.ModelForm):
             )
             return cleaned_data
 
-        unapplied = self.payment.amount - (
-            self.payment.allocations.aggregate(total=Sum("amount"))["total"]
-            or Decimal("0.00")
-        )
+        unapplied = payment_unapplied(self.payment)
         if amount > unapplied:
             self.add_error(
                 "amount", f"Only {unapplied} remains unapplied on this payment."

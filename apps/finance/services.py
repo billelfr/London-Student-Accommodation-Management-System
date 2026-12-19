@@ -366,6 +366,10 @@ def deduct_from_deposit(
     deposit, *, reason, amount, actor, inspection_item=None, invoice=None
 ):
     """Record a deduction against funds held. Cannot exceed what is held."""
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValidationError("A deduction reason is required.")
+
     deposit = Deposit.objects.select_for_update().get(pk=deposit.pk)
     amount = money(amount)
     if amount <= ZERO:

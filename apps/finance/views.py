@@ -3,7 +3,7 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db.models import DecimalField, F, OuterRef, Q, Subquery, Sum, Value
+from django.db.models import Case, DecimalField, F, OuterRef, Q, Subquery, Sum, Value, When
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -32,6 +32,7 @@ from .services import (
     deduct_from_deposit,
     deposit_held,
     generate_invoices,
+    payment_unapplied,
     record_deposit_receipt,
     refund_deposit,
 )
@@ -72,7 +73,13 @@ def invoices_with_totals():
                 invoice=OuterRef("pk"), payment__cancelled_at__isnull=True
             )
         ),
-    ).annotate(balance=F("total_amount") - F("allocated_amount"))
+    ).annotate(
+        balance=Case(
+            When(is_cancelled=True, then=Value(Decimal("0.00"), output_field=MONEY)),
+            default=F("total_amount") - F("allocated_amount"),
+            output_field=MONEY,
+        )
+    )
 
 
 def _invoice_is_editable(invoice):
@@ -81,10 +88,7 @@ def _invoice_is_editable(invoice):
 
 
 def _payment_unapplied(payment):
-    allocated = payment.allocations.aggregate(total=Sum("amount"))["total"] or Decimal(
-        "0.00"
-    )
-    return payment.amount - allocated
+    return payment_unapplied(payment)
 
 
 # --------------------------------------------------------------------------- #
@@ -540,7 +544,6 @@ def deposit_detail(request, pk):
     deducted = deposit.deductions.aggregate(total=Sum("amount"))["total"] or Decimal(
         "0.00"
     )
-    received = deposit.amount_received or Decimal("0.00")
     return render(
         request,
         "finance/deposit_detail.html",
@@ -548,7 +551,7 @@ def deposit_detail(request, pk):
             "deposit": deposit,
             "deductions": deposit.deductions.select_related("invoice").order_by("id"),
             "deducted": deducted,
-            "remaining": received - deducted,
+            "remaining": deposit_held(deposit),
             "deduction_form": DepositDeductionForm(deposit=deposit),
         },
     )
@@ -614,7 +617,6 @@ def deposit_add_deduction(request, pk):
         deducted = deposit.deductions.aggregate(total=Sum("amount"))[
             "total"
         ] or Decimal("0.00")
-        received = deposit.amount_received or Decimal("0.00")
         return render(
             request,
             "finance/deposit_detail.html",
@@ -622,7 +624,7 @@ def deposit_add_deduction(request, pk):
                 "deposit": deposit,
                 "deductions": deposit.deductions.select_related("invoice").order_by("id"),
                 "deducted": deducted,
-                "remaining": received - deducted,
+                "remaining": deposit_held(deposit),
                 "deduction_form": form,
             },
         )

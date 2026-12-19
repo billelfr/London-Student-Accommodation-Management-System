@@ -64,6 +64,8 @@ from .services import (
     record_deposit_receipt,
     refund_deposit,
 )
+from .forms import PaymentAllocationForm
+from .views import invoices_with_totals
 
 
 User = get_user_model()
@@ -513,6 +515,14 @@ class InvoiceCrudTests(FinanceViewFixtureMixin, TestCase):
 
 
 class InvoiceFilterTests(FinanceViewFixtureMixin, TestCase):
+    def test_cancelled_invoice_has_zero_annotated_outstanding_balance(self):
+        cancelled = self.invoice_with_line(invoice_number="INV-CANCELLED")
+        cancelled.is_cancelled = True
+        cancelled.save(update_fields=["is_cancelled"])
+
+        row = invoices_with_totals().get(pk=cancelled.pk)
+        self.assertEqual(row.balance, Decimal("0.00"))
+
     def test_state_filters_partition_the_list(self):
         self.login_finance()
         today = timezone.localdate()
@@ -791,6 +801,29 @@ class CrossStudentAllocationTests(FinanceViewFixtureMixin, TestCase):
 
 
 class DepositCrudTests(FinanceViewFixtureMixin, TestCase):
+    def test_deposit_detail_remaining_held_subtracts_a_refund(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        deduct_from_deposit(
+            deposit,
+            reason="Damage",
+            amount=Decimal("120.00"),
+            actor=self.finance_officer,
+        )
+        refund_deposit(
+            deposit,
+            amount=Decimal("380.00"),
+            refunded_on=date(2027, 6, 20),
+            actor=self.finance_officer,
+        )
+
+        response = self.client.get(
+            reverse("finance:deposit_detail", args=[deposit.pk])
+        )
+        self.assertContains(response, "<strong>0.00</strong>")
+
     def test_deduction_cannot_exceed_the_amount_held(self):
         self.login_finance()
         deposit = self.make_deposit(
@@ -1256,6 +1289,17 @@ class DepositLedgerTests(FinanceViewFixtureMixin, TestCase):
             actor=self.finance_officer,
         )
 
+    def test_deduction_requires_a_reason_at_the_service_boundary(self):
+        self.receive()
+        with self.assertRaises(ValidationError):
+            deduct_from_deposit(
+                self.deposit,
+                reason="   ",
+                amount=Decimal("50.00"),
+                actor=self.finance_officer,
+            )
+        self.assertEqual(self.deposit.deductions.count(), 0)
+
     def test_deductions_reduce_the_amount_held(self):
         self.receive()
         deduct_from_deposit(
@@ -1467,6 +1511,20 @@ class CancelledInvoiceReleasesFundsTests(FinanceViewFixtureMixin, TestCase):
         )
         self.assertEqual(invoice_outstanding(self.invoices[1]), ZERO)
         self.assertEqual(payment_unapplied(payment), ZERO)
+
+    def test_the_allocation_form_uses_freed_funds_after_invoice_cancellation(self):
+        payment = self.make_payment(amount=Decimal("250.00"))
+        allocate_payment(
+            payment, {self.invoices[0]: Decimal("250.00")}, actor=self.finance_officer
+        )
+        self.invoices[0].is_cancelled = True
+        self.invoices[0].save(update_fields=["is_cancelled"])
+
+        form = PaymentAllocationForm(
+            {"invoice": self.invoices[1].pk, "amount": "250.00"},
+            payment=payment,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
 
     def test_the_original_allocation_is_kept_for_the_audit_trail(self):
         payment = self.make_payment(amount=Decimal("250.00"))
