@@ -5,14 +5,11 @@ from django import forms
 from .models import (
     Accommodation,
     AccommodationType,
-    Building,
     Facility,
-    FacilityBooking,
     Flat,
     Floor,
     Rate,
     Residence,
-    SharedFacility,
     Unavailability,
     UnitStatus,
 )
@@ -36,10 +33,7 @@ class ResidenceForm(forms.ModelForm):
         )
 
 
-class BuildingForm(forms.ModelForm):
-    class Meta:
-        model = Building
-        fields = ("residence", "name")
+
 
     def clean(self):
         cleaned = super().clean()
@@ -54,16 +48,10 @@ class BuildingForm(forms.ModelForm):
         return cleaned
 
 
-class FloorForm(forms.ModelForm):
-    class Meta:
-        model = Floor
-        fields = ("building", "floor_number")
 
 
-class FlatForm(forms.ModelForm):
-    class Meta:
-        model = Flat
-        fields = ("floor", "flat_number")
+
+
 
     def clean(self):
         cleaned = super().clean()
@@ -78,19 +66,7 @@ class FlatForm(forms.ModelForm):
         return cleaned
 
 
-class AccommodationTypeForm(forms.ModelForm):
-    class Meta:
-        model = AccommodationType
-        fields = (
-            "name",
-            "capacity",
-            "indicative_area",
-            "private_bathroom",
-            "furniture",
-            "is_accessible",
-            "included_services",
-            "guarantor_rule",
-        )
+
 
     def clean_capacity(self):
         capacity = self.cleaned_data["capacity"]
@@ -242,20 +218,10 @@ class UnavailabilityForm(forms.ModelForm):
         return cleaned
 
 
-class SharedFacilityForm(forms.ModelForm):
-    class Meta:
-        model = SharedFacility
-        fields = ("residence", "facility", "name", "is_bookable")
 
 
-class FacilityBookingForm(forms.ModelForm):
-    class Meta:
-        model = FacilityBooking
-        fields = ("shared_facility", "starts_at", "ends_at")
-        widgets = {
-            "starts_at": forms.DateTimeInput(attrs={"type": "datetime-local"}),
-            "ends_at": forms.DateTimeInput(attrs={"type": "datetime-local"}),
-        }
+
+
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

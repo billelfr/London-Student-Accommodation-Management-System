@@ -5,12 +5,10 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 
 from apps.accounts.permissions import role_required
-from apps.students.services import get_or_create_student_profile
 
 from .forms import (
     AccommodationForm,
     AccommodationStatusForm,
-    FacilityBookingForm,
     RateForm,
     ResidenceForm,
     UnavailabilityForm,
@@ -18,16 +16,12 @@ from .forms import (
 from .models import (
     Accommodation,
     AccommodationType,
-    FacilityBooking,
     Rate,
     Residence,
-    SharedFacility,
     Unavailability,
     UnitStatus,
 )
 from .services import (
-    book_shared_facility,
-    cancel_facility_booking,
     change_accommodation_status,
     create_accommodation,
     create_rate,
@@ -339,64 +333,3 @@ def unavailability_create(request):
         "properties/unavailability_form.html",
         {"form": form, "title": "Record Unavailability"},
     )
-
-
-@login_required
-@role_required("student")
-def facility_booking_list(request):
-    student = get_or_create_student_profile(request.user)
-    bookings = (
-        FacilityBooking.objects.filter(student=student)
-        .select_related("shared_facility__residence", "shared_facility__facility")
-        .order_by("-starts_at")
-    )
-    bookable = SharedFacility.objects.filter(is_bookable=True).select_related(
-        "residence", "facility"
-    )
-    return render(
-        request,
-        "properties/facility_booking_list.html",
-        {"bookings": bookings, "bookable_facilities": bookable},
-    )
-
-
-@login_required
-@role_required("student")
-def facility_booking_create(request):
-    student = get_or_create_student_profile(request.user)
-    if request.method == "POST":
-        form = FacilityBookingForm(request.POST)
-        if form.is_valid():
-            try:
-                book_shared_facility(
-                    student=student,
-                    actor=request.user,
-                    **form.cleaned_data,
-                )
-            except ValidationError as exc:
-                form.add_error(None, exc.message)
-            else:
-                messages.success(request, "Shared facility booked.")
-                return redirect("properties:facility_booking_list")
-    else:
-        form = FacilityBookingForm()
-    return render(
-        request,
-        "properties/facility_booking_form.html",
-        {"form": form, "title": "Book Shared Facility"},
-    )
-
-
-@login_required
-@role_required("student")
-def facility_booking_cancel(request, pk):
-    student = get_or_create_student_profile(request.user)
-    booking = get_object_or_404(FacilityBooking, pk=pk, student=student)
-    if request.method == "POST":
-        try:
-            cancel_facility_booking(booking, actor=request.user)
-        except ValidationError as exc:
-            messages.error(request, exc.message)
-        else:
-            messages.success(request, "Facility booking cancelled.")
-    return redirect("properties:facility_booking_list")

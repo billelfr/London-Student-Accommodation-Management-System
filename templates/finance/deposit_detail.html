@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Deposit for {{ deposit.booking.student.user.get_full_name|default:deposit.booking.student.user.email }}</h1>
+
+  <p><a href="{% url 'finance:deposit_list' %}">Back to deposits</a></p>
+
+  <table>
+    <tr><th>Booking</th><td>{{ deposit.booking }}</td></tr>
+    <tr><th>Accommodation</th><td>{{ deposit.booking.accommodation }}</td></tr>
+    <tr><th>Required</th><td>{{ deposit.amount_required }}</td></tr>
+    <tr><th>Received</th><td>{{ deposit.amount_received|default:"Not received" }} {% if deposit.received_on %}on {{ deposit.received_on }}{% endif %}</td></tr>
+    <tr><th>Deducted</th><td>{{ deducted }}</td></tr>
+    <tr><th>Remaining held</th><td><strong>{{ remaining }}</strong></td></tr>
+    <tr><th>Refunded</th><td>{{ deposit.amount_refunded|default:"Not refunded" }} {% if deposit.refunded_on %}on {{ deposit.refunded_on }}{% endif %}</td></tr>
+  </table>
+
+  <p><a href="{% url 'finance:deposit_edit' deposit.pk %}">Edit deposit</a></p>
+
+  <h2>Deductions</h2>
+  {% if deductions %}
+    <table>
+      <thead><tr><th>Reason</th><th>Amount</th><th>Linked invoice</th></tr></thead>
+      <tbody>
+        {% for deduction in deductions %}
+          <tr>
+            <td>{{ deduction.reason }}</td>
+            <td>{{ deduction.amount }}</td>
+            <td>
+              {% if deduction.invoice %}
+                <a href="{% url 'finance:invoice_detail' deduction.invoice.pk %}">{{ deduction.invoice.invoice_number }}</a>
+              {% else %}-{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No deductions recorded.</p>
+  {% endif %}
+
+  <h3>Record a deduction</h3>
+  <form method="post" action="{% url 'finance:deposit_add_deduction' deposit.pk %}">
+    {% csrf_token %}
+    {{ deduction_form.as_p }}
+    <button type="submit">Add deduction</button>
+  </form>
+
+  <button type="button" onclick="window.print()">Print</button>
+{% endblock %}

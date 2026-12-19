@@ -2,6 +2,8 @@ from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.loader import MigrationLoader
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -88,6 +90,48 @@ class BookingServiceAndViewTests(TestCase):
         booking.refresh_from_db()
         self.assertEqual(booking.status, BookingStatus.CONFIRMED)
         self.assertIsNotNone(booking.confirmed_at)
+
+    def test_database_constraint_rejects_overlapping_active_bookings(self):
+        first = Booking.objects.create(
+            student=self.student,
+            accommodation=self.room,
+            application=self.application,
+            start_date=date(2026, 9, 15),
+            end_date=date(2027, 6, 15),
+            status=BookingStatus.OFFERED,
+        )
+        self.assertIsNotNone(first.pk)
+
+        # save() does not run model validation, so this specifically proves the
+        # PostgreSQL exclusion constraint protects writes at the database layer.
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Booking.objects.create(
+                student=self.other_student,
+                accommodation=self.room,
+                application=self.other_application,
+                start_date=date(2026, 10, 1),
+                end_date=date(2027, 5, 1),
+                status=BookingStatus.CONFIRMED,
+            )
+
+    def test_booking_migrations_order_dependencies_and_install_extension(self):
+        self.assertEqual(connection.vendor, "postgresql")
+        loader = MigrationLoader(connection)
+        applied = loader.applied_migrations
+        self.assertIn(("accounts", "0001_initial"), applied)
+        self.assertIn(("bookings", "0002_initial"), applied)
+        self.assertIn(("bookings", "0003_booking_booking_status_valid"), applied)
+
+        booking_initial = loader.disk_migrations[("bookings", "0001_initial")]
+        self.assertTrue(booking_initial.initial)
+        booking_constraints = loader.disk_migrations[("bookings", "0002_initial")]
+        dependencies = set(booking_constraints.dependencies)
+        self.assertIn(("properties", "0001_initial"), dependencies)
+        self.assertIn(("students", "0001_initial"), dependencies)
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1 FROM pg_extension WHERE extname = 'btree_gist'")
+            self.assertIsNotNone(cursor.fetchone())
 
     def test_expired_offer_cannot_be_confirmed(self):
         booking = create_offer(self.application, self.room, actor=self.officer)

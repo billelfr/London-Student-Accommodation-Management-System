@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Receipt {{ payment.receipt_number }}</h1>
+
+  <p><a href="{% url 'finance:payment_list' %}">Back to payments</a></p>
+
+  <table>
+    <tr><th>Student</th><td>{{ payment.student.user.get_full_name|default:payment.student.user.email }}</td></tr>
+    <tr><th>Paid on</th><td>{{ payment.paid_on }}</td></tr>
+    <tr><th>Amount</th><td>{{ payment.amount }}</td></tr>
+    <tr><th>Method</th><td>{{ payment.method }}</td></tr>
+    <tr><th>Reference</th><td>{{ payment.reference|default:"-" }}</td></tr>
+    <tr><th>Recorded by</th><td>{{ payment.recorded_by.email }}</td></tr>
+    <tr><th>Unapplied</th><td><strong>{{ unapplied }}</strong></td></tr>
+    {% if payment.cancelled_at %}
+      <tr><th>Cancelled at</th><td>{{ payment.cancelled_at }}</td></tr>
+      <tr><th>Reason</th><td>{{ payment.cancel_reason }}</td></tr>
+    {% endif %}
+  </table>
+
+  <h2>Allocations</h2>
+  {% if allocations %}
+    <table>
+      <thead><tr><th>Invoice</th><th>Amount</th></tr></thead>
+      <tbody>
+        {% for allocation in allocations %}
+          <tr>
+            <td><a href="{% url 'finance:invoice_detail' allocation.invoice.pk %}">{{ allocation.invoice.invoice_number }}</a></td>
+            <td>{{ allocation.amount }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>This payment has not been allocated to an invoice yet.</p>
+  {% endif %}
+
+  {% if not payment.cancelled_at %}
+    <h3>Allocate to an invoice</h3>
+    <form method="post" action="{% url 'finance:payment_allocate' payment.pk %}">
+      {% csrf_token %}
+      {{ allocation_form.as_p }}
+      <button type="submit">Allocate</button>
+    </form>
+
+    <p><a href="{% url 'finance:payment_cancel' payment.pk %}">Cancel this payment</a></p>
+  {% else %}
+    <p><em>This payment is cancelled. Its history is kept for the audit trail.</em></p>
+  {% endif %}
+
+  <button type="button" onclick="window.print()">Print receipt</button>
+{% endblock %}

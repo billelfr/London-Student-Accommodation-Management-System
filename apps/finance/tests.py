@@ -1,0 +1,900 @@
+"""Schema reconciliation tests for the finance app (task P1-04).
+
+These tests assert the database behaviour claimed in docs/schema-finance-operations.md.
+They are Phase 1 tests: they exercise constraints, uniqueness and deletion policy only,
+not invoice or payment workflows, which belong to P3-04.
+
+Constraint violations are database-level, so each one is wrapped in its own
+``transaction.atomic`` block to keep the surrounding test transaction usable.
+Run on PostgreSQL, not SQLite, per docs/conventions.md.
+"""
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.db import IntegrityError, transaction
+from django.db.models import ProtectedError
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from apps.accounts.models import Role
+from apps.agreements.models import (
+    Agreement,
+    BillingUnit,
+    Inspection,
+    InspectionItem,
+    InspectionKind,
+    ItemCondition,
+)
+from apps.bookings.models import Booking
+from apps.properties.models import (
+    Accommodation,
+    AccommodationType,
+    Building,
+    Floor,
+    Residence,
+)
+from apps.students.services import register_student
+
+from .models import (
+    Deposit,
+    DepositDeduction,
+    Invoice,
+    InvoiceLine,
+    Payment,
+    PaymentAllocation,
+)
+
+
+User = get_user_model()
+
+
+class FinanceFixtureMixin:
+    """Minimal agreement/booking chain needed to create finance rows."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.student = register_student(
+            email="finance_student@example.com",
+            password="StrongPass123!",
+            first_name="Nadia",
+            last_name="Bell",
+        )
+        cls.officer = User.objects.create_user(
+            email="finance_officer@example.com",
+            password="StrongPass123!",
+        )
+        residence = Residence.objects.create(
+            code="FIN1",
+            name="Southwark House",
+            address="2 Southwark Street",
+            borough="Southwark",
+            postcode="SE1 1AA",
+        )
+        building = Building.objects.create(residence=residence, name="Block B")
+        floor = Floor.objects.create(building=building, floor_number=2)
+        room_type = AccommodationType.objects.create(name="Studio", capacity=1)
+        cls.room = Accommodation.objects.create(
+            code="FIN1-B-201",
+            floor=floor,
+            type=room_type,
+            room_number="201",
+            capacity=1,
+        )
+        cls.booking = Booking.objects.create(
+            student=cls.student,
+            accommodation=cls.room,
+            start_date=date(2026, 9, 15),
+            end_date=date(2027, 6, 15),
+        )
+        cls.agreement = Agreement.objects.create(
+            booking=cls.booking,
+            rent_amount=Decimal("250.00"),
+            billing_unit=BillingUnit.WEEK,
+        )
+
+    def make_invoice(self, **overrides):
+        values = {
+            "agreement": self.agreement,
+            "invoice_number": None,
+            "period_start": date(2026, 9, 15),
+            "period_end": date(2026, 10, 14),
+            "due_date": date(2026, 9, 1),
+        }
+        values.update(overrides)
+        return Invoice.objects.create(**values)
+
+    def make_payment(self, **overrides):
+        values = {
+            "student": self.student,
+            "recorded_by": self.officer,
+            "paid_on": date(2026, 9, 1),
+            "amount": Decimal("1000.00"),
+            "method": "bank_transfer",
+            "receipt_number": "RCP-0001",
+        }
+        values.update(overrides)
+        return Payment.objects.create(**values)
+
+    def make_deposit(self, **overrides):
+        values = {
+            "booking": self.booking,
+            "amount_required": Decimal("500.00"),
+        }
+        values.update(overrides)
+        return Deposit.objects.create(**values)
+
+
+class InvoiceConstraintTests(FinanceFixtureMixin, TestCase):
+    def test_invoice_period_end_must_not_precede_start(self):
+        """Constraint invoice_period_end_on_or_after_start (Django-only, not in SQL)."""
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.make_invoice(
+                    period_start=date(2026, 10, 14),
+                    period_end=date(2026, 9, 15),
+                )
+
+    def test_equal_period_start_and_end_is_allowed(self):
+        invoice = self.make_invoice(
+            period_start=date(2026, 9, 15), period_end=date(2026, 9, 15)
+        )
+        self.assertIsNotNone(invoice.pk)
+
+    def test_invoice_number_is_unique_when_set(self):
+        self.make_invoice(invoice_number="INV-0001")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.make_invoice(invoice_number="INV-0001")
+
+    def test_multiple_null_invoice_numbers_are_allowed(self):
+        """PostgreSQL treats NULLs as distinct, so unpaid-number invoices coexist."""
+        self.make_invoice(invoice_number=None)
+        self.make_invoice(invoice_number=None)
+        self.assertEqual(Invoice.objects.filter(invoice_number__isnull=True).count(), 2)
+
+    def test_blank_invoice_numbers_collide(self):
+        """Documents finding F-01.
+
+        ``invoice_number`` is null=True *and* blank=True, so a form saves "" rather
+        than NULL. Two blank invoices then collide where two NULLs would not. If F-01
+        is accepted and blank=True is dropped, this test should be replaced by one
+        asserting the model rejects "" before it reaches the database.
+        """
+        self.make_invoice(invoice_number="")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.make_invoice(invoice_number="")
+
+
+class FinanceAmountConstraintTests(FinanceFixtureMixin, TestCase):
+    def test_invoice_line_amount_must_be_nonnegative(self):
+        invoice = self.make_invoice()
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                InvoiceLine.objects.create(
+                    invoice=invoice, label="Rent", amount=Decimal("-1.00")
+                )
+
+    def test_zero_invoice_line_amount_is_allowed(self):
+        invoice = self.make_invoice()
+        line = InvoiceLine.objects.create(
+            invoice=invoice, label="Waived charge", amount=Decimal("0.00")
+        )
+        self.assertIsNotNone(line.pk)
+
+    def test_payment_amount_must_be_strictly_positive(self):
+        for amount in (Decimal("0.00"), Decimal("-5.00")):
+            with self.subTest(amount=amount):
+                with self.assertRaises(IntegrityError):
+                    with transaction.atomic():
+                        self.make_payment(
+                            amount=amount, receipt_number=f"RCP-{amount}"
+                        )
+
+    def test_payment_receipt_number_is_unique(self):
+        self.make_payment(receipt_number="RCP-0100")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.make_payment(receipt_number="RCP-0100")
+
+    def test_allocation_amount_must_be_strictly_positive(self):
+        invoice = self.make_invoice()
+        payment = self.make_payment()
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                PaymentAllocation.objects.create(
+                    payment=payment, invoice=invoice, amount=Decimal("0.00")
+                )
+
+    def test_deposit_amounts_must_be_nonnegative(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.make_deposit(amount_required=Decimal("-1.00"))
+
+    def test_deposit_received_and_refunded_may_be_null(self):
+        deposit = self.make_deposit()
+        self.assertIsNone(deposit.amount_received)
+        self.assertIsNone(deposit.amount_refunded)
+
+    def test_deposit_deduction_amount_must_be_nonnegative(self):
+        deposit = self.make_deposit(amount_received=Decimal("500.00"))
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                DepositDeduction.objects.create(
+                    deposit=deposit, reason="Damage", amount=Decimal("-10.00")
+                )
+
+
+class PaymentAllocationKeyTests(FinanceFixtureMixin, TestCase):
+    """SQL declares a composite PK on (payment_id, invoice_id).
+
+    Django maps that to a surrogate key plus a unique constraint
+    (schema-reconciliation.md §6.4). These tests prove the guarantee survives.
+    """
+
+    def test_duplicate_payment_invoice_allocation_is_rejected(self):
+        invoice = self.make_invoice()
+        payment = self.make_payment()
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=invoice, amount=Decimal("100.00")
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                PaymentAllocation.objects.create(
+                    payment=payment, invoice=invoice, amount=Decimal("50.00")
+                )
+
+    def test_one_payment_may_be_allocated_across_several_invoices(self):
+        payment = self.make_payment()
+        first = self.make_invoice(invoice_number="INV-A")
+        second = self.make_invoice(invoice_number="INV-B")
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=first, amount=Decimal("400.00")
+        )
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=second, amount=Decimal("600.00")
+        )
+        self.assertEqual(payment.allocations.count(), 2)
+
+
+class FinanceDeletionPolicyTests(FinanceFixtureMixin, TestCase):
+    """SQL leaves every FK at NO ACTION; Django chooses per-edge behaviour.
+
+    These tests pin the current behaviour so findings F-02 and F-03 are decided
+    deliberately rather than discovered during the demonstration.
+    """
+
+    def test_student_with_payments_is_protected(self):
+        self.make_payment()
+        with self.assertRaises(ProtectedError):
+            with transaction.atomic():
+                self.student.delete()
+
+    def test_recording_user_is_protected(self):
+        self.make_payment()
+        with self.assertRaises(ProtectedError):
+            with transaction.atomic():
+                self.officer.delete()
+
+    def test_allocated_invoice_is_protected(self):
+        invoice = self.make_invoice()
+        payment = self.make_payment()
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=invoice, amount=Decimal("100.00")
+        )
+        with self.assertRaises(ProtectedError):
+            with transaction.atomic():
+                invoice.delete()
+
+    def test_booking_with_deposit_is_protected(self):
+        # A booking free of agreements, so the deposit is the only protecting row.
+        booking = Booking.objects.create(
+            student=self.student,
+            accommodation=self.room,
+            start_date=date(2027, 9, 15),
+            end_date=date(2028, 6, 15),
+        )
+        self.make_deposit(booking=booking)
+        with self.assertRaises(ProtectedError):
+            with transaction.atomic():
+                booking.delete()
+
+    def test_deleting_invoice_cascades_to_lines(self):
+        """Documents finding F-02: issued invoice lines are erased, not retained."""
+        invoice = self.make_invoice()
+        InvoiceLine.objects.create(
+            invoice=invoice, label="Rent", amount=Decimal("250.00")
+        )
+        invoice.delete()
+        self.assertEqual(InvoiceLine.objects.count(), 0)
+
+    def test_deleting_deposit_cascades_to_deductions(self):
+        """Documents finding F-03: the deduction ledger is erased with the deposit."""
+        deposit = self.make_deposit(amount_received=Decimal("500.00"))
+        DepositDeduction.objects.create(
+            deposit=deposit, reason="Damage to desk", amount=Decimal("45.00")
+        )
+        deposit.delete()
+        self.assertEqual(DepositDeduction.objects.count(), 0)
+
+
+class MoneyPrecisionTests(FinanceFixtureMixin, TestCase):
+    """SQL declares bare `decimal`; the approved mapping keeps numeric(10, 2)."""
+
+    def test_decimal_amounts_round_trip_at_two_places(self):
+        invoice = self.make_invoice()
+        line = InvoiceLine.objects.create(
+            invoice=invoice, label="Rent", amount=Decimal("1234.56")
+        )
+        line.refresh_from_db()
+        self.assertEqual(line.amount, Decimal("1234.56"))
+        self.assertIsInstance(line.amount, Decimal)
+
+    def test_amounts_are_stored_to_the_declared_scale(self):
+        payment = self.make_payment(amount=Decimal("99.999"))
+        payment.refresh_from_db()
+        self.assertEqual(payment.amount, Decimal("100.00"))
+
+
+# =========================================================================== #
+# Task P2-04 — CRUD, permissions and filters
+# =========================================================================== #
+
+
+class FinanceViewFixtureMixin(FinanceFixtureMixin):
+    """Adds the users and roles the finance pages are protected with."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        # Seed through the real command rather than inventing names: if the roles
+        # the views check ever drift from `seed_roles`, these lookups fail loudly.
+        call_command("seed_roles")
+        cls.finance_role = Role.objects.get(name="finance")
+        cls.finance_officer = User.objects.create_user(
+            email="finance_agent@example.com",
+            password="StrongPass123!",
+            role=cls.finance_role,
+        )
+        cls.officer_role = Role.objects.get(name="accommodation_officer")
+        cls.accommodation_officer = User.objects.create_user(
+            email="admissions@example.com",
+            password="StrongPass123!",
+            role=cls.officer_role,
+        )
+
+    def login_finance(self):
+        self.client.force_login(self.finance_officer)
+
+    def invoice_with_line(self, amount="500.00", **overrides):
+        invoice = self.make_invoice(**overrides)
+        InvoiceLine.objects.create(
+            invoice=invoice, label="Rent", amount=Decimal(amount)
+        )
+        return invoice
+
+    def make_rival_agreement(self, email="rival_student@example.com"):
+        """A second student with their own booking and agreement."""
+        rival = register_student(
+            email=email,
+            password="StrongPass123!",
+            first_name="Priya",
+            last_name="Shah",
+        )
+        booking = Booking.objects.create(
+            student=rival,
+            accommodation=self.room,
+            start_date=date(2030, 9, 15),
+            end_date=date(2031, 6, 15),
+        )
+        agreement = Agreement.objects.create(
+            booking=booking,
+            rent_amount=Decimal("250.00"),
+            billing_unit=BillingUnit.WEEK,
+        )
+        return rival, booking, agreement
+
+
+class InvoiceCrudTests(FinanceViewFixtureMixin, TestCase):
+    def test_create_invoice_generates_a_number_when_left_blank(self):
+        self.login_finance()
+        response = self.client.post(
+            reverse("finance:invoice_create"),
+            {
+                "agreement": self.agreement.pk,
+                "invoice_number": "",
+                "period_start": "2026-09-15",
+                "period_end": "2026-10-14",
+                "due_date": "2026-09-15",
+            },
+        )
+        invoice = Invoice.objects.latest("id")
+        self.assertRedirects(
+            response, reverse("finance:invoice_detail", args=[invoice.pk])
+        )
+        # Mitigation for F-01: never an empty string.
+        self.assertTrue(invoice.invoice_number.startswith("INV-"))
+
+    def test_due_date_before_period_start_is_rejected(self):
+        self.login_finance()
+        response = self.client.post(
+            reverse("finance:invoice_create"),
+            {
+                "agreement": self.agreement.pk,
+                "invoice_number": "",
+                "period_start": "2026-10-01",
+                "period_end": "2026-10-31",
+                "due_date": "2026-09-01",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "due date cannot be before")
+        self.assertEqual(Invoice.objects.count(), 0)
+
+    def test_add_and_remove_invoice_lines(self):
+        self.login_finance()
+        invoice = self.make_invoice()
+        self.client.post(
+            reverse("finance:invoice_add_line", args=[invoice.pk]),
+            {"label": "Rent", "amount": "250.00"},
+        )
+        line = invoice.lines.get()
+        self.assertEqual(line.amount, Decimal("250.00"))
+
+        self.client.post(
+            reverse("finance:invoice_remove_line", args=[invoice.pk, line.pk])
+        )
+        self.assertEqual(invoice.lines.count(), 0)
+
+    def test_issued_invoice_can_no_longer_be_edited(self):
+        self.login_finance()
+        invoice = self.invoice_with_line()
+        self.client.post(reverse("finance:invoice_issue", args=[invoice.pk]))
+        invoice.refresh_from_db()
+        self.assertIsNotNone(invoice.issued_at)
+
+        response = self.client.post(
+            reverse("finance:invoice_add_line", args=[invoice.pk]),
+            {"label": "Late fee", "amount": "25.00"},
+            follow=True,
+        )
+        self.assertContains(response, "cannot be edited")
+        self.assertEqual(invoice.lines.count(), 1)
+
+    def test_invoice_without_lines_cannot_be_issued(self):
+        self.login_finance()
+        invoice = self.make_invoice()
+        response = self.client.post(
+            reverse("finance:invoice_issue", args=[invoice.pk]), follow=True
+        )
+        self.assertContains(response, "at least one line")
+        invoice.refresh_from_db()
+        self.assertIsNone(invoice.issued_at)
+
+    def test_cancelling_an_invoice_keeps_it_and_its_lines(self):
+        """Acceptance criterion: financial history is preserved, not deleted."""
+        self.login_finance()
+        invoice = self.invoice_with_line()
+        self.client.post(reverse("finance:invoice_cancel", args=[invoice.pk]))
+        invoice.refresh_from_db()
+        self.assertTrue(invoice.is_cancelled)
+        self.assertEqual(invoice.lines.count(), 1)
+        self.assertEqual(Invoice.objects.count(), 1)
+
+
+class InvoiceFilterTests(FinanceViewFixtureMixin, TestCase):
+    def test_state_filters_partition_the_list(self):
+        self.login_finance()
+        today = timezone.localdate()
+        unpaid = self.invoice_with_line(invoice_number="INV-UNPAID")
+        overdue = self.invoice_with_line(
+            invoice_number="INV-OVERDUE", due_date=today - timedelta(days=5)
+        )
+        cancelled = self.invoice_with_line(invoice_number="INV-CANCELLED")
+        cancelled.is_cancelled = True
+        cancelled.save(update_fields=["is_cancelled"])
+
+        paid = self.invoice_with_line(invoice_number="INV-PAID")
+        payment = self.make_payment(receipt_number="RCP-PAID")
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=paid, amount=Decimal("500.00")
+        )
+
+        url = reverse("finance:invoice_list")
+        paid_page = self.client.get(url, {"state": "paid"})
+        self.assertContains(paid_page, "INV-PAID")
+        self.assertNotContains(paid_page, "INV-UNPAID")
+
+        overdue_page = self.client.get(url, {"state": "overdue"})
+        self.assertContains(overdue_page, "INV-OVERDUE")
+        self.assertNotContains(overdue_page, "INV-PAID")
+
+        cancelled_page = self.client.get(url, {"state": "cancelled"})
+        self.assertContains(cancelled_page, "INV-CANCELLED")
+        self.assertNotContains(cancelled_page, "INV-UNPAID")
+
+        self.assertContains(self.client.get(url, {"state": "unpaid"}), "INV-UNPAID")
+
+    def test_search_matches_invoice_number_and_student(self):
+        self.login_finance()
+        self.invoice_with_line(invoice_number="INV-SEARCHME")
+        url = reverse("finance:invoice_list")
+
+        self.assertContains(self.client.get(url, {"q": "SEARCHME"}), "INV-SEARCHME")
+        self.assertContains(self.client.get(url, {"q": "Nadia"}), "INV-SEARCHME")
+        self.assertNotContains(self.client.get(url, {"q": "nobody"}), "INV-SEARCHME")
+
+    def test_residence_filter_excludes_other_residences(self):
+        self.login_finance()
+        self.invoice_with_line(invoice_number="INV-SOUTHWARK")
+        other = Residence.objects.create(
+            code="FIN2",
+            name="Camden Lock",
+            address="4 Camden Road",
+            borough="Camden",
+            postcode="NW1 2AA",
+        )
+        url = reverse("finance:invoice_list")
+        self.assertNotContains(
+            self.client.get(url, {"residence": other.pk}), "INV-SOUTHWARK"
+        )
+
+    def test_cancelled_payments_do_not_reduce_the_balance(self):
+        """Provisional reading of finding F-05, pending the lead's decision."""
+        self.login_finance()
+        invoice = self.invoice_with_line(invoice_number="INV-F05")
+        payment = self.make_payment(receipt_number="RCP-F05")
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=invoice, amount=Decimal("500.00")
+        )
+        payment.cancelled_at = timezone.now()
+        payment.save(update_fields=["cancelled_at"])
+
+        page = self.client.get(reverse("finance:invoice_list"), {"state": "unpaid"})
+        self.assertContains(page, "INV-F05")
+
+
+class PaymentCrudTests(FinanceViewFixtureMixin, TestCase):
+    def test_recording_a_payment_stamps_the_logged_in_agent(self):
+        self.login_finance()
+        self.client.post(
+            reverse("finance:payment_create"),
+            {
+                "student": self.student.pk,
+                "paid_on": "2026-09-01",
+                "amount": "750.00",
+                "method": "bank_transfer",
+                "reference": "TRX-1",
+                "receipt_number": "",
+            },
+        )
+        payment = Payment.objects.latest("id")
+        self.assertEqual(payment.recorded_by, self.finance_officer)
+        self.assertTrue(payment.receipt_number.startswith("RCP-"))
+
+    def test_amount_with_excess_precision_is_rejected_by_the_form(self):
+        """The database silently quantizes; the form must not (see MoneyPrecisionTests)."""
+        self.login_finance()
+        response = self.client.post(
+            reverse("finance:payment_create"),
+            {
+                "student": self.student.pk,
+                "paid_on": "2026-09-01",
+                "amount": "99.999",
+                "method": "cash",
+                "receipt_number": "",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Payment.objects.count(), 0)
+
+    def test_allocation_cannot_exceed_the_invoice_outstanding(self):
+        self.login_finance()
+        invoice = self.invoice_with_line(amount="300.00")
+        payment = self.make_payment(amount=Decimal("1000.00"))
+        response = self.client.post(
+            reverse("finance:payment_allocate", args=[payment.pk]),
+            {"invoice": invoice.pk, "amount": "400.00"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "still outstanding")
+        self.assertEqual(payment.allocations.count(), 0)
+
+    def test_allocation_cannot_exceed_the_unapplied_payment(self):
+        self.login_finance()
+        first = self.invoice_with_line(invoice_number="INV-A", amount="500.00")
+        second = self.invoice_with_line(invoice_number="INV-B", amount="500.00")
+        payment = self.make_payment(amount=Decimal("600.00"))
+
+        self.client.post(
+            reverse("finance:payment_allocate", args=[payment.pk]),
+            {"invoice": first.pk, "amount": "500.00"},
+        )
+        response = self.client.post(
+            reverse("finance:payment_allocate", args=[payment.pk]),
+            {"invoice": second.pk, "amount": "500.00"},
+        )
+        self.assertContains(response, "remains unapplied")
+        self.assertEqual(payment.allocations.count(), 1)
+
+    def test_partial_allocation_is_accepted(self):
+        self.login_finance()
+        invoice = self.invoice_with_line(amount="500.00")
+        payment = self.make_payment(amount=Decimal("200.00"))
+        self.client.post(
+            reverse("finance:payment_allocate", args=[payment.pk]),
+            {"invoice": invoice.pk, "amount": "200.00"},
+        )
+        self.assertEqual(payment.allocations.get().amount, Decimal("200.00"))
+
+    def test_cancelling_a_payment_requires_a_reason_and_keeps_the_record(self):
+        self.login_finance()
+        payment = self.make_payment()
+        url = reverse("finance:payment_cancel", args=[payment.pk])
+
+        self.assertEqual(self.client.post(url, {"cancel_reason": ""}).status_code, 200)
+        payment.refresh_from_db()
+        self.assertIsNone(payment.cancelled_at)
+
+        self.client.post(url, {"cancel_reason": "Bank reversal"})
+        payment.refresh_from_db()
+        self.assertIsNotNone(payment.cancelled_at)
+        self.assertEqual(payment.cancel_reason, "Bank reversal")
+        self.assertEqual(Payment.objects.count(), 1)
+
+    def test_cancelled_payment_cannot_be_allocated(self):
+        self.login_finance()
+        invoice = self.invoice_with_line()
+        payment = self.make_payment()
+        payment.cancelled_at = timezone.now()
+        payment.save(update_fields=["cancelled_at"])
+
+        response = self.client.post(
+            reverse("finance:payment_allocate", args=[payment.pk]),
+            {"invoice": invoice.pk, "amount": "100.00"},
+            follow=True,
+        )
+        self.assertContains(response, "cancelled payment cannot be allocated")
+        self.assertEqual(payment.allocations.count(), 0)
+
+
+class CrossStudentAllocationTests(FinanceViewFixtureMixin, TestCase):
+    """Money may only be applied to the account it was received for.
+
+    Raised in review of the P2-04 PR: the amount checks alone are not enough,
+    because they never compare the invoice's student with the payment's student.
+    Both forms reached the related records through unscoped querysets.
+    """
+
+    def test_payment_cannot_be_allocated_to_another_students_invoice(self):
+        self.login_finance()
+        _, _, rival_agreement = self.make_rival_agreement()
+        foreign_invoice = self.invoice_with_line(
+            invoice_number="INV-FOREIGN", agreement=rival_agreement
+        )
+        payment = self.make_payment(amount=Decimal("500.00"))
+
+        response = self.client.post(
+            reverse("finance:payment_allocate", args=[payment.pk]),
+            {"invoice": foreign_invoice.pk, "amount": "100.00"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payment.allocations.count(), 0)
+
+    def test_payment_is_still_allocatable_to_its_own_students_invoice(self):
+        """Guards against over-correcting the scope."""
+        self.login_finance()
+        self.make_rival_agreement()
+        own_invoice = self.invoice_with_line(invoice_number="INV-OWN")
+        payment = self.make_payment(amount=Decimal("500.00"))
+
+        self.client.post(
+            reverse("finance:payment_allocate", args=[payment.pk]),
+            {"invoice": own_invoice.pk, "amount": "100.00"},
+        )
+        self.assertEqual(payment.allocations.get().invoice, own_invoice)
+
+    def test_deduction_cannot_cite_another_students_invoice(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        _, _, rival_agreement = self.make_rival_agreement()
+        foreign_invoice = self.invoice_with_line(
+            invoice_number="INV-FOREIGN-2", agreement=rival_agreement
+        )
+
+        self.client.post(
+            reverse("finance:deposit_add_deduction", args=[deposit.pk]),
+            {
+                "reason": "Arrears",
+                "amount": "50.00",
+                "invoice": foreign_invoice.pk,
+                "inspection_item": "",
+            },
+        )
+        self.assertEqual(deposit.deductions.count(), 0)
+
+    def test_deduction_cannot_cite_an_inspection_item_from_another_booking(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        _, rival_booking, _ = self.make_rival_agreement()
+        inspection = Inspection.objects.create(
+            booking=rival_booking, kind=InspectionKind.CHECK_OUT
+        )
+        foreign_item = InspectionItem.objects.create(
+            inspection=inspection,
+            item_name="Desk",
+            item_condition=ItemCondition.DAMAGED,
+        )
+
+        self.client.post(
+            reverse("finance:deposit_add_deduction", args=[deposit.pk]),
+            {
+                "reason": "Damage",
+                "amount": "50.00",
+                "invoice": "",
+                "inspection_item": foreign_item.pk,
+            },
+        )
+        self.assertEqual(deposit.deductions.count(), 0)
+
+    def test_deduction_may_cite_the_students_own_invoice(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        own_invoice = self.invoice_with_line(invoice_number="INV-OWN-2")
+
+        self.client.post(
+            reverse("finance:deposit_add_deduction", args=[deposit.pk]),
+            {
+                "reason": "Arrears",
+                "amount": "50.00",
+                "invoice": own_invoice.pk,
+                "inspection_item": "",
+            },
+        )
+        self.assertEqual(deposit.deductions.get().invoice, own_invoice)
+
+
+class DepositCrudTests(FinanceViewFixtureMixin, TestCase):
+    def test_deduction_cannot_exceed_the_amount_held(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        response = self.client.post(
+            reverse("finance:deposit_add_deduction", args=[deposit.pk]),
+            {"reason": "Broken door", "amount": "600.00"},
+        )
+        self.assertContains(response, "would exceed")
+        self.assertEqual(deposit.deductions.count(), 0)
+
+    def test_deduction_requires_the_deposit_to_be_received(self):
+        self.login_finance()
+        deposit = self.make_deposit()
+        response = self.client.post(
+            reverse("finance:deposit_add_deduction", args=[deposit.pk]),
+            {"reason": "Broken door", "amount": "50.00"},
+        )
+        self.assertContains(response, "before deducting")
+        self.assertEqual(deposit.deductions.count(), 0)
+
+    def test_refund_cannot_exceed_the_amount_received(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        response = self.client.post(
+            reverse("finance:deposit_edit", args=[deposit.pk]),
+            {
+                "booking": deposit.booking.pk,
+                "amount_required": "500.00",
+                "amount_received": "500.00",
+                "received_on": "2026-09-01",
+                "amount_refunded": "600.00",
+                "refunded_on": "2027-06-20",
+            },
+        )
+        self.assertContains(response, "cannot be greater than the amount received")
+        deposit.refresh_from_db()
+        self.assertIsNone(deposit.amount_refunded)
+
+    def test_valid_deduction_is_recorded(self):
+        self.login_finance()
+        deposit = self.make_deposit(
+            amount_received=Decimal("500.00"), received_on=date(2026, 9, 1)
+        )
+        self.client.post(
+            reverse("finance:deposit_add_deduction", args=[deposit.pk]),
+            {"reason": "Cleaning", "amount": "80.00"},
+        )
+        self.assertEqual(deposit.deductions.get().amount, Decimal("80.00"))
+
+
+class FinancePermissionTests(FinanceViewFixtureMixin, TestCase):
+    STAFF_URL_NAMES = (
+        "finance:invoice_list",
+        "finance:invoice_create",
+        "finance:payment_list",
+        "finance:payment_create",
+        "finance:deposit_list",
+        "finance:deposit_create",
+    )
+
+    def test_anonymous_users_are_redirected_to_login(self):
+        for name in self.STAFF_URL_NAMES:
+            with self.subTest(name=name):
+                response = self.client.get(reverse(name))
+                self.assertEqual(response.status_code, 302)
+                self.assertIn("/login", response.url)
+
+    def test_students_cannot_reach_finance_pages(self):
+        self.client.force_login(self.student.user)
+        for name in self.STAFF_URL_NAMES:
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 403)
+
+    def test_accommodation_officers_cannot_reach_finance_pages(self):
+        """Role separation: admissions staff have no access to financial data."""
+        self.client.force_login(self.accommodation_officer)
+        for name in self.STAFF_URL_NAMES:
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 403)
+
+    def test_finance_officer_reaches_every_finance_page(self):
+        self.login_finance()
+        for name in self.STAFF_URL_NAMES:
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+
+    def test_finance_staff_cannot_use_the_student_pages(self):
+        self.login_finance()
+        self.assertEqual(
+            self.client.get(reverse("finance:my_invoices")).status_code, 403
+        )
+
+    def test_students_only_see_their_own_invoices(self):
+        other = register_student(
+            email="other_finance_student@example.com",
+            password="StrongPass123!",
+            first_name="Priya",
+            last_name="Shah",
+        )
+        other_booking = Booking.objects.create(
+            student=other,
+            accommodation=self.room,
+            start_date=date(2028, 9, 15),
+            end_date=date(2029, 6, 15),
+        )
+        other_agreement = Agreement.objects.create(
+            booking=other_booking,
+            rent_amount=Decimal("250.00"),
+            billing_unit=BillingUnit.WEEK,
+        )
+        self.invoice_with_line(invoice_number="INV-MINE")
+        self.invoice_with_line(
+            invoice_number="INV-THEIRS", agreement=other_agreement
+        )
+
+        self.client.force_login(self.student.user)
+        page = self.client.get(reverse("finance:my_invoices"))
+        self.assertContains(page, "INV-MINE")
+        self.assertNotContains(page, "INV-THEIRS")
+
+    def test_cancelled_invoices_are_hidden_from_the_student(self):
+        invoice = self.invoice_with_line(invoice_number="INV-HIDDEN")
+        invoice.is_cancelled = True
+        invoice.save(update_fields=["is_cancelled"])
+
+        self.client.force_login(self.student.user)
+        self.assertNotContains(
+            self.client.get(reverse("finance:my_invoices")), "INV-HIDDEN"
+        )

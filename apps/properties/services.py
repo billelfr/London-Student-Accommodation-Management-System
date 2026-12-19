@@ -8,7 +8,6 @@ from apps.accounts.services import log_action
 from .models import (
     Accommodation,
     AccommodationFacility,
-    FacilityBooking,
     Rate,
     Residence,
     StatusHistory,
@@ -179,34 +178,4 @@ def create_unavailability(*, actor, **data):
     return entry
 
 
-@transaction.atomic
-def book_shared_facility(*, shared_facility, student, starts_at, ends_at, actor=None):
-    if not shared_facility.is_bookable:
-        raise ValidationError("This shared facility is not bookable.")
-    if ends_at <= starts_at:
-        raise ValidationError("End time must be after start time.")
-    has_conflict = FacilityBooking.objects.filter(
-        shared_facility=shared_facility,
-        is_cancelled=False,
-        starts_at__lt=ends_at,
-        ends_at__gt=starts_at,
-    ).exists()
-    if has_conflict:
-        raise ValidationError("This facility is already booked for the selected slot.")
-    booking = FacilityBooking.objects.create(
-        shared_facility=shared_facility,
-        student=student,
-        starts_at=starts_at,
-        ends_at=ends_at,
-    )
-    log_action(actor or student.user, "facility_booking_created", booking)
-    return booking
 
-
-def cancel_facility_booking(booking, *, actor):
-    if booking.is_cancelled:
-        raise ValidationError("This facility booking is already cancelled.")
-    booking.is_cancelled = True
-    booking.save(update_fields=["is_cancelled"])
-    log_action(actor, "facility_booking_cancelled", booking)
-    return booking

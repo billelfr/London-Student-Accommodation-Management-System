@@ -21,11 +21,5 @@ urlpatterns = [
     path("rates/", views.rate_list, name="rate_list"),
     path("rates/add/", views.rate_create, name="rate_create"),
     path("unavailabilities/add/", views.unavailability_create, name="unavailability_create"),
-    path("facilities/bookings/", views.facility_booking_list, name="facility_booking_list"),
-    path("facilities/bookings/add/", views.facility_booking_create, name="facility_booking_create"),
-    path(
-        "facilities/bookings/<int:pk>/cancel/",
-        views.facility_booking_cancel,
-        name="facility_booking_cancel",
-    ),
+    
 ]

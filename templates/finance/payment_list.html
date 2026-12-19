@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Payments received</h1>
+
+  <form method="get">
+    <input type="text" name="q" value="{{ query }}" placeholder="Receipt, reference or student...">
+    <select name="method">
+      <option value="">All methods</option>
+      {% for value, label in payment_methods %}
+        <option value="{{ value }}" {% if selected_method == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="recorded_by">
+      <option value="">All agents</option>
+      {% for value, label in recorders %}
+        <option value="{{ value }}" {% if selected_recorder == value|stringformat:"s" %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <label>From <input type="date" name="paid_from" value="{{ paid_from }}"></label>
+    <label>To <input type="date" name="paid_to" value="{{ paid_to }}"></label>
+    <button type="submit">Filter</button>
+    <a href="{% url 'finance:payment_list' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print list</button>
+  </form>
+
+  <p><a href="{% url 'finance:payment_create' %}">Record a payment</a></p>
+
+  <p>Total received (excluding cancelled): <strong>{{ received_total }}</strong></p>
+
+  {% if payments %}
+    <table>
+      <thead>
+        <tr>
+          <th>Receipt</th>
+          <th>Student</th>
+          <th>Paid on</th>
+          <th>Amount</th>
+          <th>Method</th>
+          <th>Recorded by</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for payment in payments %}
+          <tr>
+            <td><a href="{% url 'finance:payment_detail' payment.pk %}">{{ payment.receipt_number }}</a></td>
+            <td>{{ payment.student.user.get_full_name|default:payment.student.user.email }}</td>
+            <td>{{ payment.paid_on }}</td>
+            <td>{{ payment.amount }}</td>
+            <td>{{ payment.method }}</td>
+            <td>{{ payment.recorded_by.email }}</td>
+            <td>{% if payment.cancelled_at %}Cancelled{% else %}Recorded{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No payments found.</p>
+  {% endif %}
+{% endblock %}

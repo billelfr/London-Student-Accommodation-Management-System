@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Cancel receipt {{ payment.receipt_number }}</h1>
+
+  <p>
+    Cancelling keeps the payment and its allocations on record; it does not delete
+    them. The reason below is stored against the payment.
+  </p>
+
+  <table>
+    <tr><th>Student</th><td>{{ payment.student.user.get_full_name|default:payment.student.user.email }}</td></tr>
+    <tr><th>Amount</th><td>{{ payment.amount }}</td></tr>
+    <tr><th>Paid on</th><td>{{ payment.paid_on }}</td></tr>
+  </table>
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Confirm cancellation</button>
+    <a href="{% url 'finance:payment_detail' payment.pk %}">Back</a>
+  </form>
+{% endblock %}

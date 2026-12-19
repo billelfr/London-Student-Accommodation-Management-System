@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>
+    {% if work_order %}Edit work order #{{ work_order.pk }}{% else %}New work order{% endif %}
+  </h1>
+
+  <p>For request {{ request_obj.request_number }} &mdash; {{ request_obj.category.name }}</p>
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Save work order</button>
+    <a href="{% url 'operations:request_detail' request_obj.pk %}">Cancel</a>
+  </form>
+{% endblock %}
