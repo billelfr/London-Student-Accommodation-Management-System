@@ -139,7 +139,8 @@ class ApplicationDecisionForm(forms.Form):
     )
     decision_reason = forms.CharField(widget=forms.Textarea, required=False)
     officer_notes = forms.CharField(widget=forms.Textarea, required=False)
-def clean(self):
+
+    def clean(self):
         cleaned_data = super().clean()
         status = cleaned_data.get("status")
         reason = (cleaned_data.get("decision_reason") or "").strip()
