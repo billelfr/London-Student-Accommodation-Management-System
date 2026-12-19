@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>My Shared Facility Bookings</h1>
+  <p><a href="{% url 'properties:facility_booking_create' %}">Book facility</a></p>
+  {% if bookings %}
+    <table>
+      <thead><tr><th>Facility</th><th>Residence</th><th>Start</th><th>End</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+        {% for b in bookings %}
+          <tr>
+            <td>{{ b.shared_facility.name }}</td>
+            <td>{{ b.shared_facility.residence.name }}</td>
+            <td>{{ b.starts_at }}</td>
+            <td>{{ b.ends_at }}</td>
+            <td>{% if b.is_cancelled %}Cancelled{% else %}Active{% endif %}</td>
+            <td>
+              {% if not b.is_cancelled %}
+                <form method="post" action="{% url 'properties:facility_booking_cancel' b.pk %}" style="display:inline">
+                  {% csrf_token %}<button type="submit">Cancel</button>
+                </form>
+              {% else %}-{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}<p>No facility bookings yet.</p>{% endif %}
+{% endblock %}
