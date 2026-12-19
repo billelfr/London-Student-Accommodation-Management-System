@@ -25,6 +25,7 @@ from django.utils import timezone
 from apps.accounts.models import Role
 from apps.agreements.models import (
     Agreement,
+    AgreementStatus,
     BillingUnit,
     Inspection,
     InspectionItem,
@@ -801,6 +802,38 @@ class CrossStudentAllocationTests(FinanceViewFixtureMixin, TestCase):
 
 
 class DepositCrudTests(FinanceViewFixtureMixin, TestCase):
+    def test_required_amount_is_read_from_the_accepted_agreement(self):
+        self.login_finance()
+        self.agreement.status = AgreementStatus.ACCEPTED
+        self.agreement.deposit_amount = Decimal("725.00")
+        self.agreement.save(update_fields=["status", "deposit_amount"])
+
+        response = self.client.post(
+            reverse("finance:deposit_create"),
+            {
+                "booking": self.booking.pk,
+                "amount_received": "",
+                "received_on": "",
+                "amount_refunded": "",
+                "refunded_on": "",
+                # A stale/tampered amount is not a form field and cannot override
+                # the accepted agreement snapshot.
+                "amount_required": "1.00",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.booking.deposit.amount_required, Decimal("725.00"))
+
+    def test_deposit_cannot_be_created_without_an_accepted_agreement(self):
+        self.login_finance()
+        response = self.client.post(
+            reverse("finance:deposit_create"),
+            {"booking": self.booking.pk},
+        )
+        self.assertContains(response, "accepted agreement is required")
+        self.assertFalse(Deposit.objects.filter(booking=self.booking).exists())
+
     def test_deposit_detail_remaining_held_subtracts_a_refund(self):
         self.login_finance()
         deposit = self.make_deposit(

@@ -10,7 +10,7 @@ from apps.students.services import get_or_create_student_profile
 
 from .forms import OfferForm
 from .models import Booking, BookingStatus
-from .services import cancel, confirm, create_offer, decline
+from .services import cancel, confirm, create_offer, decline, expire_offers
 
 
 STAFF_ROLES = ("accommodation_officer", "residence_manager", "manager")
@@ -19,6 +19,7 @@ STAFF_ROLES = ("accommodation_officer", "residence_manager", "manager")
 @login_required
 @role_required("student")
 def my_bookings(request):
+    expire_offers()
     student = get_or_create_student_profile(request.user)
     status_filter = request.GET.get("status", "").strip()
     bookings = (
@@ -44,6 +45,7 @@ def my_bookings(request):
 @login_required
 @role_required("student")
 def booking_detail(request, pk):
+    expire_offers()
     student = get_or_create_student_profile(request.user)
     booking = get_object_or_404(
         Booking.objects.select_related(
@@ -54,7 +56,11 @@ def booking_detail(request, pk):
         pk=pk,
         student=student,
     )
-    return render(request, "bookings/booking_detail.html", {"booking": booking})
+    return render(
+        request,
+        "bookings/booking_detail.html",
+        {"booking": booking, "has_agreements": booking.agreements.exists()},
+    )
 
 
 @login_required
@@ -105,6 +111,7 @@ def booking_cancel(request, pk):
 @login_required
 @role_required(*STAFF_ROLES)
 def booking_list(request):
+    expire_offers()
     query = request.GET.get("q", "").strip()
     status_filter = request.GET.get("status", "").strip()
 

@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Record {{ kind|cut:"_" }} inspection for booking #{{ booking.pk }}</h1>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <h2>Items</h2>
+    {{ items_formset.management_form }}
+    {% for item_form in items_formset %}<fieldset>{{ item_form.as_p }}</fieldset>{% endfor %}
+    <button type="submit">Save inspection</button>
+  </form>
+{% endblock %}

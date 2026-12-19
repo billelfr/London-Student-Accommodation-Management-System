@@ -5,7 +5,7 @@ from django import forms
 from django.db.models import Sum
 from django.utils import timezone
 
-from apps.agreements.models import InspectionItem
+from apps.agreements.models import AgreementStatus, InspectionItem
 
 from .services import payment_unapplied
 
@@ -229,13 +229,56 @@ class DepositForm(forms.ModelForm):
 
     class Meta:
         model = Deposit
-        fields = ("booking", "amount_required")
+        fields = ("booking",)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["booking"].queryset = self.fields["booking"].queryset.select_related(
             "student__user", "accommodation"
         )
+        self.fields["booking"].help_text = (
+            "The required amount is taken from the latest accepted agreement."
+        )
+        if self.instance.pk:
+            self.fields["booking"].disabled = True
+        self._agreement = None
+
+    def clean(self):
+        cleaned_data = super().clean()
+        booking = cleaned_data.get("booking")
+        if booking and not self.instance.pk:
+            self._agreement = (
+                booking.agreements.filter(
+                    status__in=(
+                        AgreementStatus.ACCEPTED,
+                        AgreementStatus.ACTIVE,
+                        AgreementStatus.COMPLETED,
+                    )
+                )
+                .order_by("-version")
+                .first()
+            )
+            if self._agreement is None:
+                self.add_error(
+                    "booking",
+                    "An accepted agreement is required before recording its deposit.",
+                )
+            elif self._agreement.deposit_amount is None:
+                self.add_error(
+                    "booking",
+                    "The accepted agreement does not specify a deposit amount.",
+                )
+
+        return cleaned_data
+
+    def save(self, commit=True):
+        deposit = super().save(commit=False)
+        if not self.instance.pk and self._agreement is not None:
+            deposit.amount_required = self._agreement.deposit_amount
+        if commit:
+            deposit.save()
+            self.save_m2m()
+        return deposit
 
 
 class DepositReceiptForm(forms.Form):
@@ -261,7 +304,6 @@ class InvoiceGenerationForm(forms.Form):
         self.fields["agreement"].queryset = Agreement.objects.select_related(
             "booking__student__user", "booking__accommodation"
         ).order_by("-id")
-
 
 class DepositDeductionForm(forms.ModelForm):
     class Meta:

@@ -27,6 +27,10 @@
     {% endif %}
   </dl>
 
+  {% if has_agreements %}
+    <p><a href="{% url 'agreements:booking_agreements' booking.pk %}">View agreement and inspections</a></p>
+  {% endif %}
+
   {% if booking.status == "offered" %}
     <form method="post" action="{% url 'bookings:offer_accept' booking.pk %}" style="display:inline">
       {% csrf_token %}
