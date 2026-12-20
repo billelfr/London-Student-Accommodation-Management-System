@@ -28,6 +28,7 @@ from apps.properties.models import (
     UnitStatus,
     Unavailability,
 )
+from apps.operations.models import AuditLog
 from apps.students.models import AcademicPeriod, ApplicationStatus
 from apps.students.services import create_application, register_student
 
@@ -133,6 +134,14 @@ class BookingLifecycleTests(LifecycleFixtureMixin, TestCase):
         offer.refresh_from_db()
         self.assertEqual(offer.status, BookingStatus.EXPIRED)
         self.assertIn("Expired 1 booking offer", output.getvalue())
+        audit = AuditLog.objects.get(
+            action="booking_offer_expired",
+            entity="bookings.booking",
+            entity_id=offer.pk,
+        )
+        self.assertIsNone(audit.user)
+        self.assertEqual(audit.details["actor"], "system")
+        self.assertIsNotNone(audit.created_at)
 
     @patch("apps.bookings.services.log_action", side_effect=RuntimeError("audit failed"))
     def test_offer_creation_rolls_back_if_audit_write_fails(self, _log_action):
@@ -249,6 +258,13 @@ class AgreementLifecycleTests(LifecycleFixtureMixin, TestCase):
             set(first.occupants.values_list("student_id", flat=True)),
             {self.student.pk, self.other_student.pk},
         )
+        audit = AuditLog.objects.get(
+            action="agreement_created",
+            entity="agreements.agreement",
+            entity_id=first.pk,
+        )
+        self.assertEqual(audit.user, self.staff)
+        self.assertIsNotNone(audit.created_at)
 
         self.rate.amount = Decimal("260.00")
         self.rate.save(update_fields=["amount"])

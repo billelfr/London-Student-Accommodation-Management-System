@@ -9,6 +9,33 @@ from .models import (
     PaymentAllocation,
 )
 
+FINANCE_ADMIN_ROLES = ("finance", "manager")
+
+
+class FinanceReadOnlyAdmin(admin.ModelAdmin):
+    """Keep financial mutations on the audited finance workflows."""
+
+    def _may_view(self, request):
+        user = request.user
+        return user.is_superuser or bool(
+            user.role and user.role.name in FINANCE_ADMIN_ROLES
+        )
+
+    def has_module_permission(self, request):
+        return self._may_view(request)
+
+    def has_view_permission(self, request, obj=None):
+        return self._may_view(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
 
 class InvoiceLineInline(admin.TabularInline):
     model = InvoiceLine
@@ -27,7 +54,7 @@ class DepositDeductionInline(admin.TabularInline):
 
 
 @admin.register(Invoice)
-class InvoiceAdmin(admin.ModelAdmin):
+class InvoiceAdmin(FinanceReadOnlyAdmin):
     list_display = (
         "invoice_number",
         "agreement",
@@ -47,7 +74,7 @@ class InvoiceAdmin(admin.ModelAdmin):
 
 
 @admin.register(Payment)
-class PaymentAdmin(admin.ModelAdmin):
+class PaymentAdmin(FinanceReadOnlyAdmin):
     list_display = (
         "receipt_number",
         "student",
@@ -67,7 +94,7 @@ class PaymentAdmin(admin.ModelAdmin):
 
 
 @admin.register(Deposit)
-class DepositAdmin(admin.ModelAdmin):
+class DepositAdmin(FinanceReadOnlyAdmin):
     list_display = (
         "booking",
         "amount_required",

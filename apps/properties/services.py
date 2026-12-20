@@ -207,6 +207,7 @@ def _validate_accommodation_invariants(*, floor, flat, capacity, area, reference
         raise ValidationError("Reference weekly rate cannot be negative.")
 
 
+@transaction.atomic
 def create_residence(*, actor, **data):
     try:
         residence = Residence.objects.create(**data)
@@ -216,6 +217,7 @@ def create_residence(*, actor, **data):
     return residence
 
 
+@transaction.atomic
 def update_residence(residence, *, actor, **data):
     changed_fields = []
     for key, value in data.items():
@@ -323,6 +325,7 @@ def change_accommodation_status(accommodation, *, status, actor):
     return accommodation
 
 
+@transaction.atomic
 def create_rate(*, actor, **data):
     if data["valid_to"] < data["valid_from"]:
         raise ValidationError("Valid-to date cannot be before valid-from date.")
@@ -339,6 +342,7 @@ def create_rate(*, actor, **data):
     return rate
 
 
+@transaction.atomic
 def create_unavailability(*, actor, **data):
     end_date = data.get("end_date")
     if end_date is not None and end_date < data["start_date"]:
@@ -357,7 +361,7 @@ def set_maintenance_unavailability(
     start_date,
     end_date=None,
     reason="",
-    actor=None,
+    actor,
 ) -> Unavailability:
     """Create or update an active Unavailability linked to a MaintenanceRequest."""
     if end_date is not None and end_date < start_date:
@@ -396,7 +400,7 @@ def clear_maintenance_unavailability(
     request,
     *,
     end_date=None,
-    actor=None,
+    actor,
 ) -> int:
     """Close any open Unavailability rows linked to a MaintenanceRequest."""
     close_date = end_date or timezone.localdate()

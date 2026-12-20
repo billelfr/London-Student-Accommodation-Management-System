@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 
@@ -9,6 +10,7 @@ from .forms import RoleForm, UserCreateForm, UserUpdateForm
 from .forms import EmailAuthenticationForm
 from .models import Role
 from .permissions import role_required
+from .services import log_action
 
 
 User = get_user_model()
@@ -68,11 +70,13 @@ def account_detail(request, pk):
 
 @login_required
 @role_required(MANAGER_ROLE)
+@transaction.atomic
 def account_create(request):
     if request.method == "POST":
         form = UserCreateForm(request.POST)
         if form.is_valid():
             account = form.save()
+            log_action(request.user, "account_created", account)
             messages.success(request, f"{account.email} was created.")
             return redirect("accounts:account_detail", pk=account.pk)
     else:
@@ -82,12 +86,14 @@ def account_create(request):
 
 @login_required
 @role_required(MANAGER_ROLE)
+@transaction.atomic
 def account_update(request, pk):
     account = get_object_or_404(User, pk=pk)
     if request.method == "POST":
         form = UserUpdateForm(request.POST, instance=account)
         if form.is_valid():
             account = form.save()
+            log_action(request.user, "account_updated", account)
             messages.success(request, f"{account.email} was updated.")
             return redirect("accounts:account_detail", pk=account.pk)
     else:
@@ -101,6 +107,7 @@ def account_update(request, pk):
 
 @login_required
 @role_required(MANAGER_ROLE)
+@transaction.atomic
 def account_toggle_active(request, pk):
     account = get_object_or_404(User, pk=pk)
     if request.method == "POST":
@@ -109,6 +116,8 @@ def account_toggle_active(request, pk):
         else:
             account.is_active = not account.is_active
             account.save(update_fields=["is_active"])
+            action = "account_activated" if account.is_active else "account_deactivated"
+            log_action(request.user, action, account)
             state = "activated" if account.is_active else "deactivated"
             messages.success(request, f"{account.email} was {state}.")
     return redirect("accounts:account_detail", pk=account.pk)
@@ -123,11 +132,13 @@ def role_list(request):
 
 @login_required
 @role_required(MANAGER_ROLE)
+@transaction.atomic
 def role_create(request):
     if request.method == "POST":
         form = RoleForm(request.POST)
         if form.is_valid():
             role = form.save()
+            log_action(request.user, "role_created", role)
             messages.success(request, f"Role {role.name} was created.")
             return redirect("accounts:role_list")
     else:
@@ -137,12 +148,14 @@ def role_create(request):
 
 @login_required
 @role_required(MANAGER_ROLE)
+@transaction.atomic
 def role_update(request, pk):
     role = get_object_or_404(Role, pk=pk)
     if request.method == "POST":
         form = RoleForm(request.POST, instance=role)
         if form.is_valid():
             role = form.save()
+            log_action(request.user, "role_updated", role)
             messages.success(request, f"Role {role.name} was updated.")
             return redirect("accounts:role_list")
     else:

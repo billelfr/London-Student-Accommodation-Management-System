@@ -1,6 +1,11 @@
+from unittest.mock import patch
+
+from django.contrib import admin
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.urls import reverse
+
+from apps.operations.models import AuditLog
 
 from .models import Role
 
@@ -58,6 +63,15 @@ class AccountAuthenticationTests(TestCase):
         response = self.client.get(reverse("accounts:account_list"))
         self.assertEqual(response.status_code, 403)
 
+    def test_user_admin_disables_deletion_to_preserve_history(self):
+        user_admin = admin.site._registry[User]
+        role_admin = admin.site._registry[Role]
+        request = RequestFactory().get("/admin/accounts/user/")
+        request.user = self.manager
+        self.assertFalse(user_admin.has_module_permission(request))
+        self.assertTrue(role_admin.has_module_permission(request))
+        self.assertFalse(user_admin.has_delete_permission(request))
+
     def test_account_route_redirects_anonymous_to_login(self):
         response = self.client.get(reverse("accounts:account_list"))
         self.assertRedirects(
@@ -85,13 +99,41 @@ class AccountAuthenticationTests(TestCase):
             response,
             reverse("accounts:account_detail", kwargs={"pk": account.pk}),
         )
+        created = AuditLog.objects.get(action="account_created", entity_id=account.pk)
+        self.assertEqual(created.user, self.manager)
+        self.assertEqual(created.entity, "accounts.user")
+        self.assertIsNotNone(created.created_at)
 
         response = self.client.post(
             reverse("accounts:account_toggle_active", kwargs={"pk": account.pk})
         )
         account.refresh_from_db()
         self.assertFalse(account.is_active)
+        deactivated = AuditLog.objects.get(
+            action="account_deactivated", entity_id=account.pk
+        )
+        self.assertEqual(deactivated.user, self.manager)
+        self.assertIsNotNone(deactivated.created_at)
         self.assertRedirects(
             response,
             reverse("accounts:account_detail", kwargs={"pk": account.pk}),
         )
+
+    @patch("apps.accounts.views.log_action", side_effect=RuntimeError("audit unavailable"))
+    def test_account_creation_rolls_back_when_audit_write_fails(self, _log_action):
+        self.client.force_login(self.manager)
+        with self.assertRaisesRegex(RuntimeError, "audit unavailable"):
+            self.client.post(
+                reverse("accounts:account_create"),
+                {
+                    "email": "unaudited@example.com",
+                    "first_name": "Unaudited",
+                    "last_name": "User",
+                    "phone": "",
+                    "role": self.student_role.pk,
+                    "is_active": "on",
+                    "password1": "AnotherPass123!",
+                    "password2": "AnotherPass123!",
+                },
+            )
+        self.assertFalse(User.objects.filter(email="unaudited@example.com").exists())

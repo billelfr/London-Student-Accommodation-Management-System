@@ -8,6 +8,7 @@ Run against PostgreSQL per docs/conventions.md.
 from datetime import date, datetime, timezone as dt_timezone
 from decimal import Decimal
 import io
+from unittest.mock import patch
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
@@ -15,10 +16,11 @@ from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import ProtectedError
-from django.test import SimpleTestCase, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase
 
 from apps.bookings.models import Booking
 from apps.operations.models import (
+    AuditLog,
     Complaint,
     ComplaintType,
     IncidentCategory,
@@ -57,7 +59,7 @@ from .forms import AccommodationForm, RateForm
 from datetime import timedelta
 from django.utils import timezone
 from apps.bookings.models import BookingStatus
-from .services import estimate_cost, is_available, select_rate
+from .services import create_residence, estimate_cost, is_available, select_rate
 
 User = get_user_model()
 
@@ -738,6 +740,14 @@ class PropertyManagementViewAndFormTests(PropertyFixtureMixin, TestCase):
         ):
             self.assertEqual(self.client.get(reverse(name)).status_code, 403)
 
+    def test_property_admin_requires_a_property_role(self):
+        property_admin = admin.site._registry[Residence]
+        request = RequestFactory().get("/admin/properties/residence/")
+        request.user = self.student_user
+        self.assertFalse(property_admin.has_module_permission(request))
+        request.user = self.officer
+        self.assertTrue(property_admin.has_module_permission(request))
+
     def test_accommodation_form_rejects_mismatched_flat_and_zero_capacity(self):
         other_floor = Floor.objects.create(building=self.building, floor_number=2)
         other_flat = Flat.objects.create(floor=other_floor, flat_number="2A")
@@ -774,6 +784,19 @@ class PropertyManagementViewAndFormTests(PropertyFixtureMixin, TestCase):
         self.assertIn("deposit_amount", form.errors)
         self.assertIn("discount_percent", form.errors)
 
+    @patch("apps.properties.services.log_action", side_effect=RuntimeError("audit unavailable"))
+    def test_residence_creation_rolls_back_when_audit_write_fails(self, _log_action):
+        with self.assertRaisesRegex(RuntimeError, "audit unavailable"):
+            create_residence(
+                actor=self.officer,
+                code="AUDIT-FAIL",
+                name="Unaudited Residence",
+                address="1 Test Road",
+                borough="Camden",
+                postcode="NW1 1AA",
+            )
+        self.assertFalse(Residence.objects.filter(code="AUDIT-FAIL").exists())
+
     def test_officer_can_search_and_filter_accommodations_and_update_status(self):
         self.client.force_login(self.officer)
         resp = self.client.get(
@@ -800,6 +823,13 @@ class PropertyManagementViewAndFormTests(PropertyFixtureMixin, TestCase):
                 changed_by=self.officer,
             ).exists()
         )
+        audit = AuditLog.objects.get(
+            action=f"accommodation_status_{UnitStatus.MAINTENANCE}",
+            entity="properties.accommodation",
+            entity_id=self.accommodation.pk,
+        )
+        self.assertEqual(audit.user, self.officer)
+        self.assertIsNotNone(audit.created_at)
 
 
 

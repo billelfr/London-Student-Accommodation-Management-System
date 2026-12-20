@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import (
     DateTimeField,
     DurationField,
@@ -99,6 +100,7 @@ def my_requests(request):
 
 @login_required
 @role_required("student")
+@transaction.atomic
 def request_create(request):
     student = get_or_create_student_profile(request.user)
     if request.method == "POST":
@@ -394,6 +396,7 @@ def my_complaints(request):
 
 @login_required
 @role_required("student")
+@transaction.atomic
 def complaint_create(request):
     student = get_or_create_student_profile(request.user)
     if request.method == "POST":

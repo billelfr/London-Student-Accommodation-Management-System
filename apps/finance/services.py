@@ -151,7 +151,15 @@ def generate_invoices(agreement, *, through_date, actor=None):
         created.append(invoice)
 
     if created:
-        log_action(actor, "invoices_generated", agreement)
+        log_action(
+            actor,
+            "invoices_generated",
+            agreement,
+            details={
+                "actor": "system" if actor is None else "user",
+                "invoice_ids": [invoice.pk for invoice in created],
+            },
+        )
     return created
 
 
@@ -297,7 +305,17 @@ def allocate_payment(payment, invoice_amounts, *, actor):
         raise ValidationError("One of the invoices no longer exists.")
 
     PaymentAllocation.objects.bulk_create(allocations)
-    log_action(actor, "payment_allocated", payment)
+    log_action(
+        actor,
+        "payment_allocated",
+        payment,
+        details={
+            "allocations": [
+                {"invoice_id": row.invoice_id, "amount": str(row.amount)}
+                for row in allocations
+            ]
+        },
+    )
     return allocations
 
 
@@ -403,7 +421,7 @@ def deduct_from_deposit(
         inspection_item=inspection_item,
         invoice=invoice,
     )
-    log_action(actor, "deposit_deducted", deposit)
+    log_action(actor, "deposit_deducted", deduction)
     return deduction
 
 

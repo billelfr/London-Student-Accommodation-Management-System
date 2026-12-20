@@ -42,7 +42,7 @@ def _set_room_status(room, status, actor):
     log_action(actor, f"accommodation_status_{status}", room)
 
 
-def create_agreement(booking, *, actor=None, occupants=()):
+def create_agreement(booking, *, actor, occupants=()):
     """Create a new immutable agreement version using the rate valid for the stay."""
     with transaction.atomic():
         current_booking = Booking.objects.select_for_update(of=("self",)).select_related(
@@ -118,12 +118,12 @@ def create_agreement(booking, *, actor=None, occupants=()):
                 for student_id in sorted(occupant_ids)
             ]
         )
-        log_action(actor or current_booking.student.user, "agreement_created", agreement)
+        log_action(actor, "agreement_created", agreement)
 
     return agreement
 
 
-def send_agreement(agreement, *, actor=None):
+def send_agreement(agreement, *, actor):
     with transaction.atomic():
         current = Agreement.objects.select_for_update().select_related(
             "booking__student__user"
@@ -137,7 +137,7 @@ def send_agreement(agreement, *, actor=None):
         current.status = AgreementStatus.SENT
         current.sent_at = timezone.now()
         current.save(update_fields=["status", "sent_at"])
-        log_action(actor or current.booking.student.user, "agreement_sent", current)
+        log_action(actor, "agreement_sent", current)
     return current
 
 
@@ -158,7 +158,7 @@ def accept_agreement(agreement, *, actor):
     return current
 
 
-def cancel_agreement(agreement, *, actor=None):
+def cancel_agreement(agreement, *, actor):
     with transaction.atomic():
         current = Agreement.objects.select_for_update().get(pk=agreement.pk)
         if current.status in (AgreementStatus.CANCELLED, AgreementStatus.COMPLETED):
@@ -167,7 +167,7 @@ def cancel_agreement(agreement, *, actor=None):
             raise ValidationError("Active agreements must be closed through check-out.")
         current.status = AgreementStatus.CANCELLED
         current.save(update_fields=["status"])
-        log_action(actor or current.booking.student.user, "agreement_cancelled", current)
+        log_action(actor, "agreement_cancelled", current)
     return current
 
 
