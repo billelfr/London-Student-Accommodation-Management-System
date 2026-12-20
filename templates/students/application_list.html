@@ -2,7 +2,7 @@
 
 {% block content %}
   <h1>My Applications</h1>
-
+<p><a href="{% url 'students:my_application_status' %}">Status overview</a></p>
   <form method="get">
     <select name="status">
       <option value="">All statuses</option>

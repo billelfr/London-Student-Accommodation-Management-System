@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Application report</h1>
+
+  <form method="get">
+    <select name="status">
+      <option value="">All statuses</option>
+      {% for value, label in statuses %}
+        <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>
+          {{ label }}
+        </option>
+      {% endfor %}
+    </select>
+    <select name="academic_period">
+      <option value="">All periods</option>
+      {% for period in academic_periods %}
+        <option value="{{ period.pk }}" {% if selected_period == period.pk|stringformat:"s" %}selected{% endif %}>
+          {{ period.name }}
+        </option>
+      {% endfor %}
+    </select>
+    <select name="residence">
+      <option value="">All residences</option>
+      {% for residence in residences %}
+        <option value="{{ residence.pk }}" {% if selected_residence == residence.pk|stringformat:"s" %}selected{% endif %}>
+          {{ residence.name }}
+        </option>
+      {% endfor %}
+    </select>
+    <select name="type">
+      <option value="">All accommodation types</option>
+      {% for type in types %}
+        <option value="{{ type.pk }}" {% if selected_type == type.pk|stringformat:"s" %}selected{% endif %}>
+          {{ type.name }}
+        </option>
+      {% endfor %}
+    </select>
+    <input type="text" name="borough" value="{{ borough }}" placeholder="Borough">
+    <button type="submit">Filter</button>
+    <a href="{% url 'students:application_report' %}">Clear</a>
+    <button type="button" onclick="window.print()">Print report</button>
+  </form>
+
+  <h2>Volumes</h2>
+  <p>Total applications: <strong>{{ report.total }}</strong></p>
+  <table>
+    <thead>
+      <tr><th>Status</th><th>Applications</th><th>Share</th></tr>
+    </thead>
+    <tbody>
+      {% for row in status_rows %}
+        <tr>
+          <td>{{ row.label }}</td>
+          <td>{{ row.count }}</td>
+          <td style="width:200px">
+            <div style="background:#3b7; height:10px; width:{{ row.percent }}%"></div>
+            {{ row.percent }}%
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Conversion to bookings</h2>
+  <table>
+    <tbody>
+      <tr><th>Complete applications</th><td>{{ report.conversion.complete }}</td></tr>
+      <tr><th>With a confirmed or completed booking</th><td>{{ report.conversion.converted }}</td></tr>
+      <tr>
+        <th>Conversion rate</th>
+        <td>{% if report.conversion.rate is None %}n/a{% else %}{{ report.conversion.rate }}%{% endif %}</td>
+      </tr>
+    </tbody>
+  </table>
+  <p>
+    Complete means the application was submitted and passed the completeness
+    check (status submitted, under review, accepted, rejected or wait-listed).
+    Withdrawn, draft and incomplete applications are not counted.
+  </p>
+
+  <h2>First choice by accommodation type</h2>
+  {% if type_rows %}
+    <table>
+      <thead><tr><th>Type</th><th>Applications</th><th>Share</th></tr></thead>
+      <tbody>
+        {% for row in type_rows %}
+          <tr>
+            <td>{{ row.label }}</td>
+            <td>{{ row.count }}</td>
+            <td style="width:200px">
+              <div style="background:#37b; height:10px; width:{{ row.percent }}%"></div>
+              {{ row.percent }}%
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No choices found.</p>
+  {% endif %}
+
+  <h2>First choice by borough</h2>
+  {% if borough_rows %}
+    <table>
+      <thead><tr><th>Borough</th><th>Applications</th><th>Share</th></tr></thead>
+      <tbody>
+        {% for row in borough_rows %}
+          <tr>
+            <td>{{ row.label }}</td>
+            <td>{{ row.count }}</td>
+            <td style="width:200px">
+              <div style="background:#b73; height:10px; width:{{ row.percent }}%"></div>
+              {{ row.percent }}%
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No choices found.</p>
+  {% endif %}
+
+  <h2>First choice by residence</h2>
+  {% if residence_rows %}
+    <table>
+      <thead><tr><th>Residence</th><th>Applications</th><th>Share</th></tr></thead>
+      <tbody>
+        {% for row in residence_rows %}
+          <tr>
+            <td>{{ row.label }}</td>
+            <td>{{ row.count }}</td>
+            <td style="width:200px">
+              <div style="background:#73b; height:10px; width:{{ row.percent }}%"></div>
+              {{ row.percent }}%
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No choices found.</p>
+  {% endif %}
+
+  <p>Breakdowns use the first-ranked choice of each application.</p>
+{% endblock %}
