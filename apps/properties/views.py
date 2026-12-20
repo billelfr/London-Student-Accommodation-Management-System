@@ -1,10 +1,14 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from datetime import date, timedelta
+
+from django.db.models import Avg, Count, Max, Min, Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 
 from apps.accounts.permissions import role_required
+from apps.bookings.models import Booking, BookingStatus
 
 from .forms import (
     AccommodationForm,
@@ -27,12 +31,104 @@ from .services import (
     create_rate,
     create_residence,
     create_unavailability,
+    is_available,
     update_accommodation,
     update_residence,
 )
 
 
 STAFF_ROLES = ("accommodation_officer", "residence_manager", "manager")
+
+
+@login_required
+@role_required(*STAFF_ROLES)
+def property_report(request):
+    residence_id = request.GET.get("residence", "").strip()
+    type_id = request.GET.get("type", "").strip()
+    as_of_text = request.GET.get("as_of", "").strip()
+
+    try:
+        as_of = date.fromisoformat(as_of_text) if as_of_text else timezone.localdate()
+    except ValueError:
+        as_of = timezone.localdate()
+
+    accommodations = Accommodation.objects.select_related(
+        "floor__building__residence",
+        "type",
+    ).order_by("floor__building__residence__name", "code")
+    if residence_id.isdigit():
+        accommodations = accommodations.filter(
+            floor__building__residence_id=int(residence_id)
+        )
+    if type_id.isdigit():
+        accommodations = accommodations.filter(type_id=int(type_id))
+
+    accommodation_list = list(accommodations)
+    inventory_status_counts = (
+        accommodations.values("status")
+        .annotate(count=Count("pk"))
+        .order_by("status")
+    )
+    status_labels = dict(UnitStatus.choices)
+    inventory_by_status = [
+        {"label": status_labels.get(row["status"], row["status"]), "count": row["count"]}
+        for row in inventory_status_counts
+    ]
+
+    occupied_accommodation_ids = set(
+        Booking.objects.filter(
+            status=BookingStatus.CONFIRMED,
+            start_date__lte=as_of,
+            end_date__gt=as_of,
+        ).values_list("accommodation_id", flat=True)
+    )
+    occupied_count = sum(
+        accommodation.pk in occupied_accommodation_ids
+        for accommodation in accommodation_list
+    )
+    available_count = sum(
+        is_available(accommodation, as_of, as_of + timedelta(days=1))
+        for accommodation in accommodation_list
+    )
+
+    active_rates = Rate.objects.select_related(
+        "residence",
+        "type",
+        "academic_period",
+    ).filter(valid_from__lte=as_of, valid_to__gte=as_of)
+    if residence_id.isdigit():
+        active_rates = active_rates.filter(residence_id=int(residence_id))
+    if type_id.isdigit():
+        active_rates = active_rates.filter(type_id=int(type_id))
+    active_rates = active_rates.order_by("residence__name", "type__name", "-valid_from")
+
+    rate_summary = active_rates.aggregate(
+        count=Count("pk"),
+        minimum=Min("amount"),
+        average=Avg("amount"),
+        maximum=Max("amount"),
+    )
+    inventory_count = len(accommodation_list)
+
+    return render(
+        request,
+        "properties/property_report.html",
+        {
+            "as_of": as_of,
+            "as_of_text": as_of.isoformat(),
+            "invalid_as_of": bool(as_of_text and as_of_text != as_of.isoformat()),
+            "residences": Residence.objects.order_by("name"),
+            "types": AccommodationType.objects.order_by("name"),
+            "selected_residence": residence_id,
+            "selected_type": type_id,
+            "inventory_count": inventory_count,
+            "inventory_by_status": inventory_by_status,
+            "available_count": available_count,
+            "occupied_count": occupied_count,
+            "rate_summary": rate_summary,
+            "active_rates": active_rates,
+        },
+    )
 
 
 @login_required

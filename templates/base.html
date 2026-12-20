@@ -24,6 +24,7 @@
           <a href="{% url 'properties:residence_list' %}">Residences</a>
           <a href="{% url 'properties:accommodation_list' %}">Accommodations</a>
           <a href="{% url 'properties:rate_list' %}">Rates</a>
+          <a href="{% url 'properties:property_report' %}">Reports</a>
         {% endif %}
         {% if user.is_superuser or user.role and user.role.name == 'finance' or user.role and user.role.name == 'manager' %}
           <a href="{% url 'finance:invoice_list' %}">Finance</a>

@@ -141,7 +141,7 @@ Goal: establish a clean, repeatable Django-created schema faithful to approved l
 
 ## Phase 4 — Reporting and hardening
 
-- **P4-01 Property inventory/availability/occupancy reports** — Younes; not started. Depends P3-02. Tests: totals against fixtures, filters, role access.
+- **P4-01 Property inventory/availability/occupancy reports** — Younes; implemented. Depends P3-02. Tests: totals against fixtures, filters, role access.
 - **P4-02 Application pipeline reports** — Serine; not started. Depends P3-03/P3-01. Tests: status totals, conversion, student data isolation.
 - **P4-03 Finance/operations reports** — Firas; not started. Depends P3-04/P3-05. Tests: overdue, balances, maintenance aging, complaints and access.
 - **P4-04 Authorization/audit review** — Lead; helpers exist but coverage unknown. Trace every sensitive action, standardize audit events/errors, verify document and financial access. Tests: cross-module permission/audit assertions.

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Property Inventory and Occupancy Report</h1>
+  <form method="get">
+    <label for="as_of">As of</label>
+    <input id="as_of" type="date" name="as_of" value="{{ as_of_text }}">
+    <select name="residence">
+      <option value="">All residences</option>
+      {% for residence in residences %}
+        <option value="{{ residence.pk }}" {% if selected_residence == residence.pk|stringformat:"s" %}selected{% endif %}>{{ residence.name }}</option>
+      {% endfor %}
+    </select>
+    <select name="type">
+      <option value="">All types</option>
+      {% for type in types %}
+        <option value="{{ type.pk }}" {% if selected_type == type.pk|stringformat:"s" %}selected{% endif %}>{{ type.name }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Apply filters</button>
+    <a href="{% url 'properties:property_report' %}">Clear</a>
+  </form>
+  {% if invalid_as_of %}
+    <p>Invalid date; showing {{ as_of }} instead.</p>
+  {% endif %}
+
+  <h2>Inventory summary</h2>
+  <p>Report date: {{ as_of }}</p>
+  <dl>
+    <dt>Total inventory</dt>
+    <dd>{{ inventory_count }}</dd>
+    <dt>Available for a one-day stay</dt>
+    <dd>{{ available_count }}</dd>
+    <dt>Occupied by confirmed bookings</dt>
+    <dd>{{ occupied_count }}</dd>
+  </dl>
+  {% if inventory_by_status %}
+    <table>
+      <thead><tr><th>Status</th><th>Units</th></tr></thead>
+      <tbody>
+        {% for row in inventory_by_status %}
+          <tr><td>{{ row.label }}</td><td>{{ row.count }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+
+  <h2>Active rate summary</h2>
+  <dl>
+    <dt>Active rates</dt>
+    <dd>{{ rate_summary.count|default:"0" }}</dd>
+    <dt>Minimum amount</dt>
+    <dd>{% if rate_summary.count %}&pound;{{ rate_summary.minimum }}{% else %}-{% endif %}</dd>
+    <dt>Average amount</dt>
+    <dd>{% if rate_summary.count %}&pound;{{ rate_summary.average|floatformat:2 }}{% else %}-{% endif %}</dd>
+    <dt>Maximum amount</dt>
+    <dd>{% if rate_summary.count %}&pound;{{ rate_summary.maximum }}{% else %}-{% endif %}</dd>
+  </dl>
+  {% if active_rates %}
+    <table>
+      <thead><tr><th>Residence</th><th>Type</th><th>Unit</th><th>Amount</th><th>Valid</th></tr></thead>
+      <tbody>
+        {% for rate in active_rates %}
+          <tr>
+            <td>{{ rate.residence.name }}</td>
+            <td>{{ rate.type.name }}</td>
+            <td>{{ rate.get_unit_display }}</td>
+            <td>&pound;{{ rate.amount }}</td>
+            <td>{{ rate.valid_from }} to {{ rate.valid_to }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No active rates match the report filters.</p>
+  {% endif %}
+{% endblock %}
