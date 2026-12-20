@@ -5,6 +5,8 @@ from django.db import transaction
 from .services import log_action
 from .models import Role, User
 
+MANAGER_ROLE = "manager"
+
 
 @admin.register(Role)
 class RoleAdmin(admin.ModelAdmin):
