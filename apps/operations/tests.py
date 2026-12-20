@@ -509,24 +509,19 @@ class StaffRequestTests(OperationsViewFixtureMixin, TestCase):
         self.assertEqual(maintenance_request.urgency, UrgencyLevel.EMERGENCY)
         self.assertEqual(maintenance_request.status, RequestStatus.SCHEDULED)
 
-
-
     def test_marking_resolved_stamps_the_resolution_time(self):
-            maintenance_request = self.make_request(status=RequestStatus.IN_PROGRESS)
-            self.client.post(
-                reverse("operations:request_triage", args=[maintenance_request.pk]),
-                {
+        maintenance_request = self.make_request(status=RequestStatus.IN_PROGRESS)
+        self.client.post(
+            reverse("operations:request_triage", args=[maintenance_request.pk]),
+            {
                 "category": self.category.pk,
                 "urgency": maintenance_request.urgency,
                 "status": RequestStatus.RESOLVED,
                 "description": maintenance_request.description,
-                },
-            )
-            maintenance_request.refresh_from_db()
-              
-            self.assertIsNotNone(maintenance_request.resolved_at)
-
-
+            },
+        )
+        maintenance_request.refresh_from_db()
+        self.assertIsNotNone(maintenance_request.resolved_at)
 
     def test_work_order_can_be_raised_and_edited(self):
         maintenance_request = self.make_request()
@@ -925,6 +920,50 @@ class OperationsLifecycleAndAvailabilityTests(TestCase):
                 external_provider="Acme Plumbing",
                 actor=self.residence_manager,
             )
+
+    def test_waiting_status_blocks_availability_and_resolve_restores_it(self):
+        today = timezone.localdate()
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.WAITING,
+            actor=self.residence_manager,
+        )
+
+        self.assertFalse(is_available(self.room, today, today + timedelta(days=3)))
+        self.assertTrue(
+            Unavailability.objects.filter(
+                request=self.request_obj,
+                start_date=today,
+                end_date__isnull=True,
+            ).exists()
+        )
+
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.RESOLVED,
+            actor=self.residence_manager,
+        )
+        self.assertTrue(is_available(self.room, today, today + timedelta(days=3)))
+
+    def test_editing_work_order_schedule_updates_unavailability_start_date(self):
+        scheduled_at = timezone.now() + timedelta(days=2)
+        work_order = create_work_order(
+            self.request_obj,
+            technician=self.technician,
+            scheduled_at=scheduled_at,
+            actor=self.residence_manager,
+        )
+        entry = Unavailability.objects.get(request=self.request_obj)
+        self.assertEqual(entry.start_date, scheduled_at.date())
+
+        revised_at = timezone.now() + timedelta(days=6)
+        update_work_order(
+            work_order,
+            scheduled_at=revised_at,
+            actor=self.residence_manager,
+        )
+        entry.refresh_from_db()
+        self.assertEqual(entry.start_date, revised_at.date())
 
     def test_shared_facility_request_skips_unavailability(self):
         shared_request = MaintenanceRequest.objects.create(

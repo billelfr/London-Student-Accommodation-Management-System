@@ -318,17 +318,17 @@ def work_order_create(request, pk):
     if request.method == "POST":
         form = WorkOrderForm(request.POST)
         if form.is_valid():
-                        try:
-                            create_work_order(
-                            maintenance_request,
-                            actor=request.user,
-                            **form.cleaned_data,
-                            )
-                        except ValidationError as exc:
-                            form.add_error(None, exc.message)
-                        else:
-                            messages.success(request, "Work order created.")
-                        return redirect("operations:request_detail", pk=maintenance_request.pk)
+            try:
+                create_work_order(
+                    maintenance_request,
+                    actor=request.user,
+                    **form.cleaned_data,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc.message)
+            else:
+                messages.success(request, "Work order created.")
+                return redirect("operations:request_detail", pk=maintenance_request.pk)
 
     else:
         form = WorkOrderForm()

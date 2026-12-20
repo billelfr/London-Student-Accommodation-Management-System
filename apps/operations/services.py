@@ -114,7 +114,11 @@ def _sync_unavailability(request_obj, *, actor=None, start_date=None):
     """Keep properties.Unavailability aligned with a MaintenanceRequest's status."""
     if request_obj.accommodation_id is None:
         return
-    if request_obj.status in (RequestStatus.SCHEDULED, RequestStatus.IN_PROGRESS):
+    if request_obj.status in (
+        RequestStatus.SCHEDULED,
+        RequestStatus.IN_PROGRESS,
+        RequestStatus.WAITING,
+    ):
         set_maintenance_unavailability(
             request_obj.accommodation,
             request=request_obj,
@@ -236,6 +240,21 @@ def update_work_order(
             status=RequestStatus.SCHEDULED,
             actor=actor,
             block_start_date=work_order.scheduled_at.date(),
+        )
+    elif work_order.scheduled_at and work_order.request.status in (
+        RequestStatus.SCHEDULED,
+        RequestStatus.IN_PROGRESS,
+        RequestStatus.WAITING,
+    ) and work_order.request.accommodation_id is not None:
+        set_maintenance_unavailability(
+            work_order.request.accommodation,
+            request=work_order.request,
+            start_date=work_order.scheduled_at.date(),
+            reason=(
+                f"Maintenance {work_order.request.request_number}: "
+                f"{work_order.request.category.name}"
+            ),
+            actor=actor,
         )
     log_action(actor, "work_order_updated", work_order)
     return work_order
