@@ -1,11 +1,27 @@
 from django.urls import path
 
-from . import views
+from . import report_views, views
 
 
 app_name = "students"
 
 urlpatterns = [
+        path(
+        "staff/guarantor-checks/<int:pk>/review/",
+        views.staff_review_guarantor,
+        name="staff_review_guarantor",
+    ),
+    path(
+        "staff/reports/applications/",
+        report_views.application_report,
+        name="application_report",
+    ),
+    path(
+        "applications/status/",
+        report_views.my_application_status,
+        name="my_application_status",
+    ),
+
     path("signup/", views.signup, name="signup"),
     path("profile/", views.profile, name="profile"),
     path("profile/edit/", views.profile_edit, name="profile_edit"),

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>My application status</h1>
+
+  {% if summary %}
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Academic Period</th>
+          <th>Dates</th>
+          <th>Status</th>
+          <th>Decision reason</th>
+          <th>Bookings</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in summary %}
+          <tr>
+            <td>{{ item.application.pk }}</td>
+            <td>{{ item.application.academic_period|default:"-" }}</td>
+            <td>{{ item.application.arrival_date }} to {{ item.application.end_date }}</td>
+            <td>{{ item.status_label }}</td>
+            <td>{{ item.decision_reason|default:"-" }}</td>
+            <td>
+              {% for booking, label in item.bookings %}
+                {{ booking.accommodation }} ({{ booking.start_date }} to {{ booking.end_date }}): {{ label }}<br>
+              {% empty %}
+                -
+              {% endfor %}
+            </td>
+            <td><a href="{% url 'students:application_detail' item.application.pk %}">View</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>You have no applications yet.</p>
+  {% endif %}
+{% endblock %}

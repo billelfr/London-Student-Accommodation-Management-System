@@ -2,7 +2,7 @@
 
 {% block content %}
   <h1>Applications (Staff)</h1>
-
+<p><a href="{% url 'students:application_report' %}">Application report</a></p>
   <form method="get">
     <input type="text" name="q" value="{{ query }}" placeholder="Search student name, email, number...">
     <select name="status">
