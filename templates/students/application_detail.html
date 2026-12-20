@@ -95,28 +95,37 @@
   {% if documents %}
     <ul>
       {% for doc in documents %}
-        <li>{{ doc.doc_type }} — {{ doc.get_status_display }} ({{ doc.uploaded_at }})</li>
+        <li>{{ doc.get_doc_type_display }}{% if doc.guarantor %} for {{ doc.guarantor.full_name }}{% endif %} — {{ doc.get_status_display }} ({{ doc.uploaded_at }})</li>
       {% endfor %}
     </ul>
   {% else %}
     <p>No documents uploaded yet.</p>
   {% endif %}
 
-  <h3>Upload Document</h3>
-  <form method="post" enctype="multipart/form-data" action="{% url 'students:application_upload_document' application.pk %}">
-    {% csrf_token %}
-    {{ document_form.as_p }}
-    <button type="submit">Upload document</button>
-  </form>
+  {% if is_editable %}
+    <h3>Upload Document</h3>
+    <form method="post" enctype="multipart/form-data" action="{% url 'students:application_upload_document' application.pk %}">
+      {% csrf_token %}
+      {{ document_form.as_p }}
+      <button type="submit">Upload document</button>
+    </form>
+  {% endif %}
+
+  <h2>Before You Submit</h2>
+  <ul>
+    {% for item in checklist %}
+      <li>{% if item.satisfied %}Done{% else %}To do{% endif %} &mdash; {{ item.message }}</li>
+    {% endfor %}
+  </ul>
 
   <h2>Actions</h2>
-  {% if is_editable %}
+  {% if can_submit %}
     <form method="post" action="{% url 'students:application_submit' application.pk %}" style="display:inline">
       {% csrf_token %}
       <button type="submit">Submit application</button>
     </form>
   {% endif %}
-  {% if application.status != "withdrawn" and application.status != "rejected" %}
+  {% if can_withdraw %}
     <form method="post" action="{% url 'students:application_withdraw' application.pk %}" style="display:inline">
       {% csrf_token %}
       <button type="submit">Withdraw application</button>

@@ -58,7 +58,7 @@
   <h2>Documents</h2>
   {% if documents %}
     {% for doc in documents %}
-      <p><strong>{{ doc.doc_type }}</strong> — {{ doc.get_status_display }} ({{ doc.file_path }})</p>
+      <p><strong>{{ doc.get_doc_type_display }}</strong>{% if doc.guarantor %} for {{ doc.guarantor.full_name }}{% endif %} — {{ doc.get_status_display }} ({{ doc.file_path }})</p>
       <form method="post" action="{% url 'students:staff_review_document' doc.pk %}">
         {% csrf_token %}
         <select name="status">
@@ -73,10 +73,22 @@
     <p>No documents uploaded.</p>
   {% endif %}
 
+  <h2>Completeness</h2>
+  <p>These must all be met before the application can be accepted.</p>
+  <ul>
+    {% for item in checklist %}
+      <li>{% if item.satisfied %}Met{% else %}Not met{% endif %} &mdash; {{ item.message }}</li>
+    {% endfor %}
+  </ul>
+
   <h2>Decision</h2>
-  <form method="post">
-    {% csrf_token %}
-    {{ decision_form.as_p }}
-    <button type="submit">Save decision</button>
-  </form>
+  {% if decision_form.fields.status.choices %}
+    <form method="post">
+      {% csrf_token %}
+      {{ decision_form.as_p }}
+      <button type="submit">Save decision</button>
+    </form>
+  {% else %}
+    <p>This application is {{ application.get_status_display|lower }} and cannot change status.</p>
+  {% endif %}
 {% endblock %}

@@ -21,6 +21,23 @@ class CheckStatus(models.TextChoices):
     REJECTED = "rejected", "Rejected"
 
 
+class DocumentType(models.TextChoices):
+    """The supporting documents the completeness matrix can reason about.
+
+    `doc_type` used to be free text, which made the document rules in
+    `services.APPLICATION_COMPLETENESS` unenforceable: "Passport", "passport"
+    and "passeport" are three different requirements to a string comparison.
+    """
+
+    PASSPORT = "passport", "Passport or national ID"
+    VISA = "visa", "Visa or immigration permission"
+    PROOF_OF_ENROLMENT = "proof_of_enrolment", "Proof of enrolment"
+    PROOF_OF_FUNDS = "proof_of_funds", "Proof of funds"
+    GUARANTOR_ID = "guarantor_id", "Guarantor identity document"
+    GUARANTOR_INCOME = "guarantor_income", "Guarantor proof of income"
+    OTHER = "other", "Other supporting document"
+
+
 class University(models.Model):
     name = models.CharField(max_length=200)
     address = models.CharField(max_length=500, blank=True)
@@ -229,7 +246,7 @@ class Document(models.Model):
         null=True,
         blank=True,
     )
-    doc_type = models.CharField(max_length=100)
+    doc_type = models.CharField(max_length=100, choices=DocumentType.choices)
     file_path = models.CharField(max_length=500)
     status = models.CharField(
         max_length=20, choices=CheckStatus.choices, default=CheckStatus.PENDING
@@ -241,7 +258,11 @@ class Document(models.Model):
             models.CheckConstraint(
                 condition=Q(status__in=CheckStatus.values),
                 name="document_check_status_valid",
-            )
+            ),
+            models.CheckConstraint(
+                condition=Q(doc_type__in=DocumentType.values),
+                name="document_doc_type_valid",
+            ),
         ]
 
     def __str__(self):

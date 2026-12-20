@@ -12,7 +12,7 @@ from django.urls import reverse
 
 from apps.accounts.models import Role
 
-from .models import AcademicPeriod, ApplicationGuarantor, CheckStatus
+from .models import AcademicPeriod, ApplicationGuarantor, CheckStatus, DocumentType
 from .services import (
     attach_guarantor_to_application,
     create_application,
@@ -75,7 +75,7 @@ class StaffReviewViewsTests(TestCase):
             uploaded_file=SimpleUploadedFile(
                 "passport.pdf", b"%PDF-1.4 test", content_type="application/pdf"
             ),
-            doc_type="Passport",
+            doc_type=DocumentType.PASSPORT,
             application=self.application,
         )
         self.document = self.application.documents.get()
