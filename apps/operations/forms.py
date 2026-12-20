@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from .models import Complaint, MaintenanceRequest, RequestStatus, WorkOrder
+from .services import COMPLAINT_TRANSITIONS
 
 
 User = get_user_model()
@@ -127,9 +128,9 @@ class WorkOrderForm(forms.ModelForm):
         technician = cleaned_data.get("technician")
         provider = (cleaned_data.get("external_provider") or "").strip()
 
-        if technician and provider:
+        if bool(technician) == bool(provider):
             raise forms.ValidationError(
-                "Assign the work to a technician or an external provider, not both."
+                "Assign exactly one technician or external provider."
             )
         return cleaned_data
 
@@ -146,6 +147,16 @@ class ComplaintResponseForm(forms.ModelForm):
         model = Complaint
         fields = ("status", "response")
         widgets = {"response": forms.Textarea(attrs={"rows": 4})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        current_status = self.instance.status or RequestStatus.NEW
+        valid_statuses = {current_status, *COMPLAINT_TRANSITIONS.get(current_status, set())}
+        self.fields["status"].choices = [
+            (value, label)
+            for value, label in self.fields["status"].choices
+            if value in valid_statuses or value == ""
+        ]
 
     def clean(self):
         cleaned_data = super().clean()

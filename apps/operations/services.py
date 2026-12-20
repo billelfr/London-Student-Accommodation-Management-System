@@ -131,6 +131,11 @@ def _sync_unavailability(request_obj, *, actor=None, start_date=None):
         clear_maintenance_unavailability(request_obj, actor=actor)
 
 
+def _validate_work_order_assignment(technician, external_provider):
+    if bool(technician) == bool((external_provider or "").strip()):
+        raise ValidationError("Assign exactly one technician or external provider.")
+
+
 @transaction.atomic
 def triage_maintenance_request(
     request_obj: MaintenanceRequest,
@@ -184,12 +189,9 @@ def create_work_order(
     observations="",
     actor=None,
 ) -> WorkOrder:
-    if technician and (external_provider or "").strip():
-        raise ValidationError(
-            "Assign the work order to a technician or an external provider, not both."
-        )
-    if request_obj.status in (RequestStatus.CLOSED, RequestStatus.REJECTED):
-        raise ValidationError("Cannot create a work order for a closed or rejected request.")
+    _validate_work_order_assignment(technician, external_provider)
+    if request_obj.status in TERMINAL_MAINTENANCE_STATUSES:
+        raise ValidationError("Reopen the maintenance request before creating a work order.")
 
     work_order = WorkOrder.objects.create(
         request=request_obj,
@@ -207,7 +209,7 @@ def create_work_order(
             request_obj,
             status=RequestStatus.SCHEDULED,
             actor=actor,
-            block_start_date=scheduled_at.date(),
+            block_start_date=timezone.localdate(scheduled_at),
         )
     log_action(actor, "work_order_created", work_order)
     return work_order
@@ -222,10 +224,9 @@ def update_work_order(
 ) -> WorkOrder:
     technician = fields.get("technician", work_order.technician)
     provider = fields.get("external_provider", work_order.external_provider) or ""
-    if technician and provider.strip():
-        raise ValidationError(
-            "Assign the work order to a technician or an external provider, not both."
-        )
+    _validate_work_order_assignment(technician, provider)
+    if work_order.request.status in TERMINAL_MAINTENANCE_STATUSES:
+        raise ValidationError("Reopen the maintenance request before editing its work order.")
 
     for key, value in fields.items():
         setattr(work_order, key, value)
@@ -239,7 +240,7 @@ def update_work_order(
             work_order.request,
             status=RequestStatus.SCHEDULED,
             actor=actor,
-            block_start_date=work_order.scheduled_at.date(),
+            block_start_date=timezone.localdate(work_order.scheduled_at),
         )
     elif work_order.scheduled_at and work_order.request.status in (
         RequestStatus.SCHEDULED,
@@ -249,7 +250,7 @@ def update_work_order(
         set_maintenance_unavailability(
             work_order.request.accommodation,
             request=work_order.request,
-            start_date=work_order.scheduled_at.date(),
+            start_date=timezone.localdate(work_order.scheduled_at),
             reason=(
                 f"Maintenance {work_order.request.request_number}: "
                 f"{work_order.request.category.name}"

@@ -9,7 +9,7 @@ Constraint violations are database-level, so each is wrapped in its own
 ``transaction.atomic`` block. Run on PostgreSQL, not SQLite.
 """
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -46,6 +46,7 @@ from .models import (
     UrgencyLevel,
     WorkOrder,
 )
+from .forms import ComplaintResponseForm
 from .services import (
     create_work_order,
     respond_to_complaint,
@@ -573,7 +574,7 @@ class StaffRequestTests(OperationsViewFixtureMixin, TestCase):
                 "observations": "",
             },
         )
-        self.assertContains(response, "not both")
+        self.assertContains(response, "Assign exactly one")
         self.assertEqual(maintenance_request.work_orders.count(), 0)
 
     def test_work_order_edit_rejects_an_unrelated_request(self):
@@ -921,6 +922,57 @@ class OperationsLifecycleAndAvailabilityTests(TestCase):
                 actor=self.residence_manager,
             )
 
+    def test_work_order_requires_exactly_one_assignee(self):
+        with self.assertRaises(ValidationError):
+            create_work_order(self.request_obj, actor=self.residence_manager)
+
+    def test_resolved_request_must_be_reopened_before_work_order_changes(self):
+        work_order = create_work_order(
+            self.request_obj,
+            technician=self.technician,
+            actor=self.residence_manager,
+        )
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.IN_PROGRESS,
+            actor=self.residence_manager,
+        )
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.RESOLVED,
+            actor=self.residence_manager,
+        )
+
+        with self.assertRaises(ValidationError):
+            create_work_order(
+                self.request_obj,
+                technician=self.technician,
+                actor=self.residence_manager,
+            )
+        with self.assertRaises(ValidationError):
+            update_work_order(
+                work_order,
+                diagnosis="Late update",
+                actor=self.residence_manager,
+            )
+        self.assertEqual(self.request_obj.work_orders.count(), 1)
+
+    def test_complaint_form_only_offers_valid_next_statuses(self):
+        complaint = Complaint.objects.create(
+            student=self.student,
+            residence=self.residence,
+            type=self.complaint_type,
+            description="Noise complaint",
+            status=RequestStatus.IN_PROGRESS,
+        )
+        form = ComplaintResponseForm(instance=complaint)
+        choices = {value for value, _label in form.fields["status"].choices}
+
+        self.assertIn(RequestStatus.IN_PROGRESS, choices)
+        self.assertIn(RequestStatus.RESOLVED, choices)
+        self.assertNotIn(RequestStatus.SCHEDULED, choices)
+        self.assertNotIn(RequestStatus.NEW, choices)
+
     def test_waiting_status_blocks_availability_and_resolve_restores_it(self):
         today = timezone.localdate()
         triage_maintenance_request(
@@ -954,7 +1006,7 @@ class OperationsLifecycleAndAvailabilityTests(TestCase):
             actor=self.residence_manager,
         )
         entry = Unavailability.objects.get(request=self.request_obj)
-        self.assertEqual(entry.start_date, scheduled_at.date())
+        self.assertEqual(entry.start_date, timezone.localdate(scheduled_at))
 
         revised_at = timezone.now() + timedelta(days=6)
         update_work_order(
@@ -963,7 +1015,19 @@ class OperationsLifecycleAndAvailabilityTests(TestCase):
             actor=self.residence_manager,
         )
         entry.refresh_from_db()
-        self.assertEqual(entry.start_date, revised_at.date())
+        self.assertEqual(entry.start_date, timezone.localdate(revised_at))
+
+    def test_utc_schedule_uses_local_calendar_date_for_availability(self):
+        scheduled_at = datetime(2027, 6, 30, 23, 30, tzinfo=dt_timezone.utc)
+        create_work_order(
+            self.request_obj,
+            technician=self.technician,
+            scheduled_at=scheduled_at,
+            actor=self.residence_manager,
+        )
+
+        entry = Unavailability.objects.get(request=self.request_obj)
+        self.assertEqual(entry.start_date, date(2027, 7, 1))
 
     def test_shared_facility_request_skips_unavailability(self):
         shared_request = MaintenanceRequest.objects.create(
