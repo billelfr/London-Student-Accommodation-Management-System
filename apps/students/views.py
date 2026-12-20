@@ -298,7 +298,9 @@ def application_detail(request, pk):
         "choice_rank"
     )
     guarantor_links = application.guarantor_checks.select_related("guarantor")
-    documents = application.documents.order_by("-uploaded_at")
+    documents = application.documents.select_related("guarantor").order_by(
+        "-uploaded_at"
+    )
     next_statuses = allowed_transitions(application)
     return render(
         request,
@@ -314,7 +316,7 @@ def application_detail(request, pk):
             "can_withdraw": ApplicationStatus.WITHDRAWN in next_statuses,
             "choice_form": ApplicationChoiceForm(),
             "guarantor_form": ApplicationGuarantorForm(student=student),
-            "document_form": DocumentUploadForm(),
+            "document_form": DocumentUploadForm(application=application),
         },
     )
 
@@ -425,6 +427,7 @@ def application_upload_document(request, pk):
                     uploaded_file=form.cleaned_data["file"],
                     doc_type=form.cleaned_data["doc_type"],
                     application=application,
+                    guarantor=form.cleaned_data["guarantor"],
                 )
             except ValidationError as exc:
                 messages.error(request, " ".join(exc.messages))
@@ -559,7 +562,9 @@ def staff_application_detail(request, pk):
             "guarantor_links": application.guarantor_checks.select_related(
                 "guarantor", "reviewed_by"
             ),
-            "documents": application.documents.order_by("-uploaded_at"),
+            "documents": application.documents.select_related("guarantor").order_by(
+                "-uploaded_at"
+            ),
             "decision_form": form,
             "review_form": CheckStatusReviewForm(),
         },

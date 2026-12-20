@@ -131,6 +131,34 @@ class DocumentUploadForm(forms.Form):
         help_text="The completeness check looks for a passport and a proof of enrolment.",
     )
     file = forms.FileField()
+    guarantor = forms.ModelChoiceField(
+        queryset=Guarantor.objects.none(),
+        required=False,
+        help_text="Select a linked guarantor only when uploading their identity document.",
+    )
+
+    def __init__(self, *args, application=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if application is not None:
+            self.fields["guarantor"].queryset = Guarantor.objects.filter(
+                application_checks__application=application
+            ).order_by("full_name")
+
+    def clean(self):
+        cleaned_data = super().clean()
+        doc_type = cleaned_data.get("doc_type")
+        guarantor = cleaned_data.get("guarantor")
+        if guarantor and doc_type != DocumentType.GUARANTOR_ID:
+            self.add_error(
+                "doc_type",
+                "A guarantor can only be selected for an identity document.",
+            )
+        elif doc_type == DocumentType.GUARANTOR_ID and not guarantor:
+            self.add_error(
+                "guarantor",
+                "Select the guarantor this identity document belongs to.",
+            )
+        return cleaned_data
 
 
 class ApplicationDecisionForm(forms.Form):

@@ -58,7 +58,7 @@
   <h2>Documents</h2>
   {% if documents %}
     {% for doc in documents %}
-      <p><strong>{{ doc.get_doc_type_display }}</strong> — {{ doc.get_status_display }} ({{ doc.file_path }})</p>
+      <p><strong>{{ doc.get_doc_type_display }}</strong>{% if doc.guarantor %} for {{ doc.guarantor.full_name }}{% endif %} — {{ doc.get_status_display }} ({{ doc.file_path }})</p>
       <form method="post" action="{% url 'students:staff_review_document' doc.pk %}">
         {% csrf_token %}
         <select name="status">

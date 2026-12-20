@@ -496,6 +496,15 @@ def upload_document(
         )
     if guarantor and guarantor.student_id != student.id:
         raise ValidationError("Invalid guarantor for this student.")
+    if guarantor and doc_type != DocumentType.GUARANTOR_ID:
+        raise ValidationError("Guarantor documents must be identity documents.")
+    if doc_type == DocumentType.GUARANTOR_ID and not guarantor:
+        raise ValidationError(
+            "Select the guarantor this identity document belongs to."
+        )
+    if guarantor and application:
+        if not application.guarantor_checks.filter(guarantor=guarantor).exists():
+            raise ValidationError("Link this guarantor to the application first.")
     if doc_type not in DocumentType.values:
         # The completeness matrix matches on these values, so an unknown type
         # would be stored but could never satisfy a requirement.
