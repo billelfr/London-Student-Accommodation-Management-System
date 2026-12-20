@@ -18,11 +18,13 @@ from .models import AcademicPeriod, ApplicationStatus
 from .services import (
     add_application_choice,
     create_application,
+    create_guarantor,
     decide_application,
     register_student,
     submit_application,
     withdraw_application,
 )
+from .test_support import make_acceptable, make_submittable, take_under_review
 
 User = get_user_model()
 
@@ -66,7 +68,13 @@ class DecideApplicationReasonTests(TestCase):
             end_date=date(2027, 6, 15),
         )
         add_application_choice(self.application, choice_rank=1, type=room_type)
+        guarantor = create_guarantor(self.student, full_name="Paul Moore")
+        make_submittable(self.application, guarantor=guarantor)
         submit_application(self.application)
+        # These tests are about the decision itself, so the file is already
+        # complete and already under review when each one starts.
+        make_acceptable(self.application, officer=self.officer)
+        take_under_review(self.application, officer=self.officer)
 
     def test_rejection_without_reason_is_refused(self):
         with self.assertRaises(ValidationError):
@@ -76,7 +84,7 @@ class DecideApplicationReasonTests(TestCase):
                 status=ApplicationStatus.REJECTED,
             )
         self.application.refresh_from_db()
-        self.assertEqual(self.application.status, ApplicationStatus.SUBMITTED)
+        self.assertEqual(self.application.status, ApplicationStatus.UNDER_REVIEW)
         self.assertIsNone(self.application.decided_at)
 
     def test_rejection_with_only_spaces_is_refused(self):
@@ -88,7 +96,7 @@ class DecideApplicationReasonTests(TestCase):
                 decision_reason="   ",
             )
         self.application.refresh_from_db()
-        self.assertEqual(self.application.status, ApplicationStatus.SUBMITTED)
+        self.assertEqual(self.application.status, ApplicationStatus.UNDER_REVIEW)
 
     def test_rejection_with_reason_is_recorded(self):
         decide_application(

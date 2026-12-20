@@ -35,10 +35,12 @@ from .models import (
     ApplicationStatus,
     CheckStatus,
     Document,
+    DocumentType,
     Guarantor,
     Student,
     University,
 )
+from .test_support import make_acceptable, make_submittable, take_under_review
 
 _counter = itertools.count(1)
 
@@ -131,7 +133,9 @@ class DefaultValueTests(TestCase):
     def test_new_document_is_pending_with_upload_time(self):
         student = make_student()
         document = Document.objects.create(
-            student=student, doc_type="admission letter", file_path="docs/a.pdf"
+            student=student,
+            doc_type=DocumentType.PROOF_OF_ENROLMENT,
+            file_path="docs/a.pdf",
         )
         self.assertEqual(document.status, CheckStatus.PENDING)
         self.assertIsNotNone(document.uploaded_at)
@@ -164,7 +168,9 @@ class DeletionBehaviourTests(TestCase):
     def test_student_without_applications_takes_guarantors_and_documents_with_it(self):
         student = make_student()
         Guarantor.objects.create(student=student, full_name="A. Parent")
-        Document.objects.create(student=student, doc_type="ID", file_path="docs/id.pdf")
+        Document.objects.create(
+            student=student, doc_type=DocumentType.PASSPORT, file_path="docs/id.pdf"
+        )
         student.delete()
         self.assertEqual(Guarantor.objects.count(), 0)
         self.assertEqual(Document.objects.count(), 0)
@@ -188,7 +194,7 @@ class DeletionBehaviourTests(TestCase):
         document = Document.objects.create(
             student=student,
             application=application,
-            doc_type="admission letter",
+            doc_type=DocumentType.PROOF_OF_ENROLMENT,
             file_path="docs/a.pdf",
         )
         application.delete()
@@ -201,7 +207,10 @@ class DeletionBehaviourTests(TestCase):
         guarantor = Guarantor.objects.create(student=student, full_name="A. Parent")
         ApplicationGuarantor.objects.create(application=application, guarantor=guarantor)
         document = Document.objects.create(
-            student=student, guarantor=guarantor, doc_type="payslip", file_path="docs/p.pdf"
+            student=student,
+            guarantor=guarantor,
+            doc_type=DocumentType.GUARANTOR_INCOME,
+            file_path="docs/p.pdf",
         )
         guarantor.delete()
         document.refresh_from_db()
@@ -518,6 +527,9 @@ class ApplicationAndDocumentTests(TestCase):
             arrival_date=date(2026, 9, 15),
             end_date=date(2027, 6, 15),
         )
+        # Complete in every respect except the accommodation choices, so the
+        # choice rule is the only thing this test can fail on.
+        make_submittable(app, guarantor=self.guarantor)
         with self.assertRaises(ValidationError):
             submit_application(app)
 
@@ -556,12 +568,21 @@ class ApplicationAndDocumentTests(TestCase):
             reverse("students:application_attach_guarantor", args=[app.pk]),
             {"guarantor": self.guarantor.pk},
         )
-        upload = SimpleUploadedFile("passport.txt", b"sample passport content")
-        self.client.post(
-            reverse("students:application_upload_document", args=[app.pk]),
-            {"doc_type": "Passport", "file": upload},
+        for doc_type in (DocumentType.PASSPORT, DocumentType.PROOF_OF_ENROLMENT):
+            self.client.post(
+                reverse("students:application_upload_document", args=[app.pk]),
+                {
+                    "doc_type": doc_type,
+                    "file": SimpleUploadedFile(f"{doc_type}.txt", b"sample content"),
+                },
+            )
+        self.assertEqual(Document.objects.filter(application=app).count(), 2)
+        Document.objects.create(
+            student=self.student,
+            guarantor=self.guarantor,
+            doc_type=DocumentType.GUARANTOR_ID,
+            file_path="docs/guarantor-id.pdf",
         )
-        self.assertTrue(Document.objects.filter(application=app).exists())
 
         self.client.post(reverse("students:application_submit", args=[app.pk]))
         app.refresh_from_db()
@@ -583,14 +604,17 @@ class ApplicationAndDocumentTests(TestCase):
         link.refresh_from_db()
         self.assertEqual(link.status, CheckStatus.ACCEPTED)
 
-        doc = Document.objects.get(application=app)
-        self.client.post(
-            reverse("students:staff_review_document", args=[doc.pk]),
-            {"status": CheckStatus.ACCEPTED},
-        )
-        doc.refresh_from_db()
-        self.assertEqual(doc.status, CheckStatus.ACCEPTED)
+        for doc in Document.objects.filter(application=app):
+            self.client.post(
+                reverse("students:staff_review_document", args=[doc.pk]),
+                {"status": CheckStatus.ACCEPTED},
+            )
+            doc.refresh_from_db()
+            self.assertEqual(doc.status, CheckStatus.ACCEPTED)
 
+        # The transition table has no submitted -> accepted edge: the officer
+        # takes the application under review first.
+        take_under_review(app, officer=self.officer)
         decide_application(
             app,
             staff_user=self.officer,
@@ -609,14 +633,16 @@ class ApplicationAndDocumentTests(TestCase):
             end_date=date(2027, 6, 15),
         )
         add_application_choice(app, choice_rank=1, type=self.room_type)
+        make_submittable(app, guarantor=self.guarantor)
         submit_application(app)
+        documents_at_submission = Document.objects.filter(application=app).count()
         upload = SimpleUploadedFile("late.txt", b"late document")
 
         with self.assertRaises(ValidationError):
             upload_document(
                 self.student,
                 uploaded_file=upload,
-                doc_type="Late evidence",
+                doc_type=DocumentType.OTHER,
                 application=app,
             )
 
@@ -624,14 +650,16 @@ class ApplicationAndDocumentTests(TestCase):
         response = self.client.post(
             reverse("students:application_upload_document", args=[app.pk]),
             {
-                "doc_type": "Late evidence",
+                "doc_type": DocumentType.OTHER,
                 "file": SimpleUploadedFile("late2.txt", b"late document"),
             },
         )
         self.assertRedirects(
             response, reverse("students:application_detail", args=[app.pk])
         )
-        self.assertFalse(Document.objects.filter(application=app).exists())
+        self.assertEqual(
+            Document.objects.filter(application=app).count(), documents_at_submission
+        )
 
         app.status = ApplicationStatus.ACCEPTED
         app.save(update_fields=["status"])
@@ -639,10 +667,12 @@ class ApplicationAndDocumentTests(TestCase):
             upload_document(
                 self.student,
                 uploaded_file=SimpleUploadedFile("after-decision.txt", b"evidence"),
-                doc_type="Post-decision evidence",
+                doc_type=DocumentType.OTHER,
                 application=app,
             )
-        self.assertFalse(Document.objects.filter(application=app).exists())
+        self.assertEqual(
+            Document.objects.filter(application=app).count(), documents_at_submission
+        )
 
     def test_staff_cannot_decide_draft_or_withdrawn_application(self):
         app = create_application(

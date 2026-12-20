@@ -7,8 +7,14 @@ from .models import (
     ApplicationChoice,
     ApplicationStatus,
     CheckStatus,
+    DocumentType,
     Guarantor,
     Student,
+)
+from .services import (
+    REASON_REQUIRED_STATUSES,
+    STAFF_DECISION_STATUSES,
+    allowed_transitions,
 )
 
 
@@ -120,25 +126,39 @@ class ApplicationGuarantorForm(forms.Form):
 
 
 class DocumentUploadForm(forms.Form):
-    doc_type = forms.CharField(
-        max_length=100,
-        help_text="e.g. Passport, Student ID, Proof of Enrolment, Guarantor ID",
+    doc_type = forms.ChoiceField(
+        choices=DocumentType.choices,
+        help_text="The completeness check looks for a passport and a proof of enrolment.",
     )
     file = forms.FileField()
 
 
 class ApplicationDecisionForm(forms.Form):
-    status = forms.ChoiceField(
-        choices=[
-            (ApplicationStatus.UNDER_REVIEW, "Under review"),
-            (ApplicationStatus.INCOMPLETE, "Incomplete"),
-            (ApplicationStatus.ACCEPTED, "Accepted"),
-            (ApplicationStatus.REJECTED, "Rejected"),
-            (ApplicationStatus.WAIT_LISTED, "Wait-listed"),
-        ]
-    )
+    status = forms.ChoiceField(choices=())
     decision_reason = forms.CharField(widget=forms.Textarea, required=False)
     officer_notes = forms.CharField(widget=forms.Textarea, required=False)
+
+    def __init__(self, *args, application=None, **kwargs):
+        """Offer only the outcomes the transition table allows right now.
+
+        The service rejects an illegal transition either way; narrowing the
+        field here stops the page offering an officer a button that can only
+        fail, and keeps the form and `APPLICATION_TRANSITIONS` from drifting
+        apart as two separate lists of statuses.
+        """
+        super().__init__(*args, **kwargs)
+        self.application = application
+        if application is None:
+            available = STAFF_DECISION_STATUSES
+        else:
+            available = [
+                status
+                for status in allowed_transitions(application)
+                if status in STAFF_DECISION_STATUSES
+            ]
+        self.fields["status"].choices = [
+            (status, ApplicationStatus(status).label) for status in available
+        ]
 
     def clean(self):
         cleaned_data = super().clean()
@@ -146,10 +166,11 @@ class ApplicationDecisionForm(forms.Form):
         reason = (cleaned_data.get("decision_reason") or "").strip()
         if "decision_reason" in cleaned_data:
             cleaned_data["decision_reason"] = reason
-        if status == ApplicationStatus.REJECTED and not reason:
+        if status in REASON_REQUIRED_STATUSES and not reason:
             self.add_error(
                 "decision_reason",
-                "A reason is required when rejecting an application.",
+                f"A reason is required when marking an application "
+                f"{ApplicationStatus(status).label.lower()}.",
             )
         return cleaned_data
 

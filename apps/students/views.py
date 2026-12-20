@@ -33,8 +33,11 @@ from .models import (
 )
 from .services import (
     EDITABLE_APPLICATION_STATUSES,
+    STAFF_ROLE_NAMES,
     add_application_choice,
+    allowed_transitions,
     attach_guarantor_to_application,
+    completeness_report,
     create_application,
     create_guarantor,
     decide_application,
@@ -53,7 +56,7 @@ from .services import (
 )
 
 
-STAFF_ROLES = ("accommodation_officer", "residence_manager", "manager")
+STAFF_ROLES = STAFF_ROLE_NAMES
 
 
 def signup(request):
@@ -266,7 +269,7 @@ def application_create(request):
             try:
                 application = create_application(student, **form.cleaned_data)
             except ValidationError as exc:
-                form.add_error(None, exc.message)
+                form.add_error(None, exc.messages)
             else:
                 messages.success(
                     request, "Draft application created. Add choices and documents."
@@ -296,6 +299,7 @@ def application_detail(request, pk):
     )
     guarantor_links = application.guarantor_checks.select_related("guarantor")
     documents = application.documents.order_by("-uploaded_at")
+    next_statuses = allowed_transitions(application)
     return render(
         request,
         "students/application_detail.html",
@@ -305,6 +309,9 @@ def application_detail(request, pk):
             "guarantor_links": guarantor_links,
             "documents": documents,
             "is_editable": application.status in EDITABLE_APPLICATION_STATUSES,
+            "checklist": completeness_report(application),
+            "can_submit": ApplicationStatus.SUBMITTED in next_statuses,
+            "can_withdraw": ApplicationStatus.WITHDRAWN in next_statuses,
             "choice_form": ApplicationChoiceForm(),
             "guarantor_form": ApplicationGuarantorForm(student=student),
             "document_form": DocumentUploadForm(),
@@ -327,7 +334,7 @@ def application_edit(request, pk):
             try:
                 update_application(application, **form.cleaned_data)
             except ValidationError as exc:
-                form.add_error(None, exc.message)
+                form.add_error(None, exc.messages)
             else:
                 messages.success(request, "Application updated.")
                 return redirect("students:application_detail", pk=application.pk)
@@ -353,7 +360,7 @@ def application_add_choice(request, pk):
             try:
                 add_application_choice(application, **form.cleaned_data)
             except ValidationError as exc:
-                messages.error(request, exc.message)
+                messages.error(request, " ".join(exc.messages))
             else:
                 messages.success(request, "Accommodation choice added.")
         else:
@@ -372,7 +379,7 @@ def application_remove_choice(request, pk, choice_pk):
         try:
             remove_application_choice(choice)
         except ValidationError as exc:
-            messages.error(request, exc.message)
+            messages.error(request, " ".join(exc.messages))
         else:
             messages.success(request, "Choice removed.")
     return redirect("students:application_detail", pk=application.pk)
@@ -392,7 +399,7 @@ def application_attach_guarantor(request, pk):
                     application, form.cleaned_data["guarantor"]
                 )
             except ValidationError as exc:
-                messages.error(request, exc.message)
+                messages.error(request, " ".join(exc.messages))
             else:
                 messages.success(request, "Guarantor linked to application.")
         else:
@@ -420,7 +427,7 @@ def application_upload_document(request, pk):
                     application=application,
                 )
             except ValidationError as exc:
-                messages.error(request, exc.message)
+                messages.error(request, " ".join(exc.messages))
             else:
                 messages.success(request, "Document uploaded.")
         else:
@@ -436,9 +443,12 @@ def application_submit(request, pk):
     application = get_object_or_404(Application, pk=pk, student=student)
     if request.method == "POST":
         try:
-            submit_application(application)
+            submit_application(application, actor=request.user)
         except ValidationError as exc:
-            messages.error(request, exc.message)
+            # One message per unmet completeness rule, so the student sees the
+            # whole checklist rather than the first failure only.
+            for message in exc.messages:
+                messages.error(request, message)
         else:
             messages.success(request, "Application submitted for review.")
     return redirect("students:application_detail", pk=application.pk)
@@ -452,9 +462,9 @@ def application_withdraw(request, pk):
     application = get_object_or_404(Application, pk=pk, student=student)
     if request.method == "POST":
         try:
-            withdraw_application(application)
+            withdraw_application(application, actor=request.user)
         except ValidationError as exc:
-            messages.error(request, exc.message)
+            messages.error(request, " ".join(exc.messages))
         else:
             messages.success(request, "Application withdrawn.")
     return redirect("students:application_detail", pk=application.pk)
@@ -510,7 +520,7 @@ def staff_application_detail(request, pk):
         pk=pk,
     )
     if request.method == "POST":
-        form = ApplicationDecisionForm(request.POST)
+        form = ApplicationDecisionForm(request.POST, application=application)
         if form.is_valid():
             try:
                 decide_application(
@@ -521,17 +531,18 @@ def staff_application_detail(request, pk):
                     officer_notes=form.cleaned_data["officer_notes"],
                 )
             except ValidationError as exc:
-                messages.error(request, exc.message)
+                for message in exc.messages:
+                    messages.error(request, message)
             else:
                 messages.success(request, "Application decision saved.")
                 return redirect("students:staff_application_detail", pk=application.pk)
     else:
         form = ApplicationDecisionForm(
+            application=application,
             initial={
-                "status": application.status,
                 "decision_reason": application.decision_reason,
                 "officer_notes": application.officer_notes,
-            }
+            },
         )
 
     return render(
@@ -539,6 +550,9 @@ def staff_application_detail(request, pk):
         "students/staff_application_detail.html",
         {
             "application": application,
+            "checklist": completeness_report(
+                application, target_status=ApplicationStatus.ACCEPTED
+            ),
             "choices": application.choices.select_related("type", "residence").order_by(
                 "choice_rank"
             ),

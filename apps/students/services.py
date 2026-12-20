@@ -1,5 +1,7 @@
 import os
 import uuid
+from dataclasses import dataclass
+from typing import Callable
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -18,12 +20,15 @@ from .models import (
     ApplicationStatus,
     CheckStatus,
     Document,
+    DocumentType,
     Guarantor,
     Student,
 )
 
 
 STUDENT_ROLE_NAME = "student"
+
+STAFF_ROLE_NAMES = ("accommodation_officer", "residence_manager", "manager")
 
 PROFILE_FIELDS = (
     "university",
@@ -52,7 +57,58 @@ EDITABLE_APPLICATION_STATUSES = (
     ApplicationStatus.INCOMPLETE,
 )
 
-STAFF_DECISION_STATUSES = (
+# --------------------------------------------------------------------------
+# Task P3-03: the application transition table
+#
+# This dictionary is the single authority on application status changes; it is
+# the table published in docs/students-validation.md section 6. Every status
+# change must go through `transition_application`, which reads it. Nothing else
+# in the project may assign to `Application.status`.
+#
+# Note that `submitted` does not reach a decision directly: an officer takes
+# the application `under_review` first, so "nobody looked at it" and "someone
+# looked at it" are distinguishable states in the pipeline reports (P4-02).
+# --------------------------------------------------------------------------
+APPLICATION_TRANSITIONS = {
+    ApplicationStatus.DRAFT: (
+        ApplicationStatus.SUBMITTED,
+        ApplicationStatus.WITHDRAWN,
+    ),
+    ApplicationStatus.SUBMITTED: (
+        ApplicationStatus.UNDER_REVIEW,
+        ApplicationStatus.INCOMPLETE,
+        ApplicationStatus.WITHDRAWN,
+    ),
+    ApplicationStatus.INCOMPLETE: (
+        ApplicationStatus.SUBMITTED,
+        ApplicationStatus.WITHDRAWN,
+    ),
+    ApplicationStatus.UNDER_REVIEW: (
+        ApplicationStatus.ACCEPTED,
+        ApplicationStatus.REJECTED,
+        ApplicationStatus.WAIT_LISTED,
+        ApplicationStatus.INCOMPLETE,
+        ApplicationStatus.WITHDRAWN,
+    ),
+    ApplicationStatus.WAIT_LISTED: (
+        ApplicationStatus.ACCEPTED,
+        ApplicationStatus.REJECTED,
+        ApplicationStatus.WITHDRAWN,
+    ),
+    ApplicationStatus.ACCEPTED: (ApplicationStatus.WITHDRAWN,),
+    ApplicationStatus.REJECTED: (),
+    ApplicationStatus.WITHDRAWN: (),
+}
+
+# Who may drive a transition. A student owns the two that express their own
+# intent; everything else is an officer decision. Views still carry
+# `role_required`; this is the service-level guard behind them.
+STUDENT_TRANSITIONS = (
+    ApplicationStatus.SUBMITTED,
+    ApplicationStatus.WITHDRAWN,
+)
+
+STAFF_TRANSITIONS = (
     ApplicationStatus.UNDER_REVIEW,
     ApplicationStatus.INCOMPLETE,
     ApplicationStatus.ACCEPTED,
@@ -60,11 +116,220 @@ STAFF_DECISION_STATUSES = (
     ApplicationStatus.WAIT_LISTED,
 )
 
-STAFF_DECISION_SOURCE_STATUSES = (
-    ApplicationStatus.SUBMITTED,
-    ApplicationStatus.UNDER_REVIEW,
+# Field rules per status, from section 6 of docs/students-validation.md.
+DECISION_STATUSES = (
+    ApplicationStatus.ACCEPTED,
+    ApplicationStatus.REJECTED,
+    ApplicationStatus.WAIT_LISTED,
+)
+
+# A refusal keeps its reason (the brief), and "incomplete" is useless to the
+# student unless it says what is missing.
+REASON_REQUIRED_STATUSES = (
+    ApplicationStatus.REJECTED,
     ApplicationStatus.INCOMPLETE,
 )
+
+# Statuses the completeness matrix gates. Everything else is reachable without
+# a file being complete -- a student may always withdraw, and an officer must
+# always be able to reject or mark an application incomplete.
+COMPLETENESS_GATED_STATUSES = (
+    ApplicationStatus.SUBMITTED,
+    ApplicationStatus.ACCEPTED,
+)
+
+# Kept for the staff decision form, which offers these as decision outcomes.
+STAFF_DECISION_STATUSES = STAFF_TRANSITIONS
+
+# --------------------------------------------------------------------------
+# Task P3-03: the completeness matrix
+#
+# Each rule is a row; `applies_to` is the column. A rule gates the statuses it
+# lists, so the requirements tighten as the application advances: a file must
+# carry its documents to be submitted, and those documents must have been
+# accepted by an officer before the application itself can be accepted.
+# --------------------------------------------------------------------------
+REQUIRED_APPLICATION_DOCUMENTS = (
+    DocumentType.PASSPORT,
+    DocumentType.PROOF_OF_ENROLMENT,
+)
+
+REQUIRED_GUARANTOR_DOCUMENTS = (DocumentType.GUARANTOR_ID,)
+
+
+@dataclass(frozen=True)
+class CompletenessRule:
+    code: str
+    message: str
+    applies_to: tuple
+    check: Callable[[Application], bool]
+
+
+def _has_academic_period(application):
+    return application.academic_period_id is not None
+
+
+def _stay_falls_in_academic_period(application):
+    period = application.academic_period
+    if period is None:
+        return True  # reported by ACADEMIC_PERIOD_SET; do not report it twice
+    # Half-open [arrival, end), matching the availability contract so the two
+    # cannot disagree about the final day of a stay.
+    return (
+        application.arrival_date < period.end_date
+        and application.end_date > period.start_date
+    )
+
+
+def _has_a_choice(application):
+    return application.choices.exists()
+
+
+def _choice_ranks_are_contiguous(application):
+    ranks = sorted(application.choices.values_list("choice_rank", flat=True))
+    return ranks == list(range(1, len(ranks) + 1))
+
+
+def _required_documents_are_uploaded(application):
+    present = set(
+        application.documents.exclude(status=CheckStatus.REJECTED).values_list(
+            "doc_type", flat=True
+        )
+    )
+    return set(REQUIRED_APPLICATION_DOCUMENTS).issubset(present)
+
+
+def _required_documents_are_accepted(application):
+    accepted = set(
+        application.documents.filter(status=CheckStatus.ACCEPTED).values_list(
+            "doc_type", flat=True
+        )
+    )
+    return set(REQUIRED_APPLICATION_DOCUMENTS).issubset(accepted)
+
+
+def _has_a_guarantor(application):
+    return application.guarantor_checks.exists()
+
+
+def _guarantors_have_identity_documents(application):
+    guarantor_ids = application.guarantor_checks.values_list("guarantor_id", flat=True)
+    for guarantor_id in guarantor_ids:
+        has_documents = (
+            Document.objects.filter(
+                guarantor_id=guarantor_id,
+                doc_type__in=REQUIRED_GUARANTOR_DOCUMENTS,
+            )
+            .exclude(status=CheckStatus.REJECTED)
+            .exists()
+        )
+        if not has_documents:
+            return False
+    return True
+
+
+def _a_guarantor_check_is_accepted(application):
+    return application.guarantor_checks.filter(status=CheckStatus.ACCEPTED).exists()
+
+
+_SUBMISSION = (ApplicationStatus.SUBMITTED, ApplicationStatus.ACCEPTED)
+_ACCEPTANCE = (ApplicationStatus.ACCEPTED,)
+
+APPLICATION_COMPLETENESS = (
+    CompletenessRule(
+        code="academic_period_set",
+        message="Choose the academic period the application is for.",
+        applies_to=_SUBMISSION,
+        check=_has_academic_period,
+    ),
+    CompletenessRule(
+        code="stay_within_academic_period",
+        message=(
+            "The arrival and end dates must overlap the academic period you "
+            "selected."
+        ),
+        applies_to=_SUBMISSION,
+        check=_stay_falls_in_academic_period,
+    ),
+    CompletenessRule(
+        code="at_least_one_choice",
+        message="Add at least one accommodation choice before submitting.",
+        applies_to=_SUBMISSION,
+        check=_has_a_choice,
+    ),
+    CompletenessRule(
+        code="choice_ranks_contiguous",
+        message="Accommodation choices must be ranked 1, 2, 3 with no gaps.",
+        applies_to=_SUBMISSION,
+        check=_choice_ranks_are_contiguous,
+    ),
+    CompletenessRule(
+        code="required_documents_uploaded",
+        message=(
+            "Upload a passport or national ID and a proof of enrolment, and "
+            "replace any document that was rejected."
+        ),
+        applies_to=_SUBMISSION,
+        check=_required_documents_are_uploaded,
+    ),
+    CompletenessRule(
+        code="at_least_one_guarantor",
+        message="Link at least one guarantor to the application.",
+        applies_to=_SUBMISSION,
+        check=_has_a_guarantor,
+    ),
+    CompletenessRule(
+        code="guarantors_have_identity_documents",
+        message="Every linked guarantor needs an identity document.",
+        applies_to=_SUBMISSION,
+        check=_guarantors_have_identity_documents,
+    ),
+    CompletenessRule(
+        code="required_documents_accepted",
+        message=(
+            "The passport or national ID and the proof of enrolment must both "
+            "be accepted before the application can be accepted."
+        ),
+        applies_to=_ACCEPTANCE,
+        check=_required_documents_are_accepted,
+    ),
+    CompletenessRule(
+        code="guarantor_check_accepted",
+        message=(
+            "At least one guarantor check must be accepted before the "
+            "application can be accepted."
+        ),
+        applies_to=_ACCEPTANCE,
+        check=_a_guarantor_check_is_accepted,
+    ),
+)
+
+
+def validate_application_completeness(
+    application, *, target_status=ApplicationStatus.SUBMITTED
+):
+    """Raise `ValidationError` unless the file satisfies the rules for a status.
+
+    Every failing rule is reported at once rather than one per attempt, so a
+    student fixes the whole file in one pass instead of discovering the next
+    missing item after each save.
+    """
+    failures = [
+        rule.message
+        for rule in APPLICATION_COMPLETENESS
+        if target_status in rule.applies_to and not rule.check(application)
+    ]
+    if failures:
+        raise ValidationError(failures)
+
+
+def completeness_report(application, *, target_status=ApplicationStatus.SUBMITTED):
+    """The matrix as a checklist, for the application detail page."""
+    return [
+        {"code": rule.code, "message": rule.message, "satisfied": rule.check(application)}
+        for rule in APPLICATION_COMPLETENESS
+        if target_status in rule.applies_to
+    ]
 
 
 @transaction.atomic
@@ -231,6 +496,10 @@ def upload_document(
         )
     if guarantor and guarantor.student_id != student.id:
         raise ValidationError("Invalid guarantor for this student.")
+    if doc_type not in DocumentType.values:
+        # The completeness matrix matches on these values, so an unknown type
+        # would be stored but could never satisfy a requirement.
+        raise ValidationError(f"{doc_type!r} is not a supported document type.")
     _, ext = os.path.splitext(uploaded_file.name)
     safe_name = f"documents/{student.id}/{uuid.uuid4().hex}{ext.lower()}"
     stored_path = default_storage.save(safe_name, uploaded_file)
@@ -246,86 +515,220 @@ def upload_document(
     return document
 
 
-def submit_application(application):
-    if application.status not in EDITABLE_APPLICATION_STATUSES:
-        raise ValidationError("Only draft or incomplete applications can be submitted.")
-    if not application.choices.exists():
-        raise ValidationError("Add at least one accommodation choice before submitting.")
-    application.status = ApplicationStatus.SUBMITTED
-    application.submitted_at = timezone.now()
-    application.save(update_fields=["status", "submitted_at"])
-    log_action(application.student.user, "application_submitted", application)
-    notify(
-        application.student.user,
-        "Application submitted",
-        f"Your accommodation application #{application.pk} has been submitted.",
-    )
-    return application
+def allowed_transitions(application):
+    """The statuses this application may move to next."""
+    return APPLICATION_TRANSITIONS.get(application.status, ())
 
 
-def withdraw_application(application):
-    if application.status in (ApplicationStatus.WITHDRAWN, ApplicationStatus.REJECTED):
-        raise ValidationError("This application cannot be withdrawn.")
+def _status_label(status):
+    return ApplicationStatus(status).label.lower()
+
+
+def _is_staff_actor(actor):
+    if getattr(actor, "is_superuser", False):
+        return True
+    role = getattr(actor, "role", None)
+    return getattr(role, "name", None) in STAFF_ROLE_NAMES
+
+
+def _check_actor_may_transition(application, *, target_status, actor):
+    if actor is None:
+        raise ValidationError("A status change must record who made it.")
+    if _is_staff_actor(actor):
+        return
+    if target_status in STAFF_TRANSITIONS:
+        raise ValidationError(
+            f"Only an accommodation officer can move an application to "
+            f"{_status_label(target_status)}."
+        )
+    if application.student.user_id != actor.pk:
+        raise ValidationError("You can only change your own application.")
+
+
+def _check_withdrawal_is_allowed(application):
+    # A withdrawal that leaves a confirmed booking standing would strand a room
+    # and an agreement; the student must cancel the booking first.
     if (
         application.status == ApplicationStatus.ACCEPTED
         and application.bookings.filter(status=BookingStatus.CONFIRMED).exists()
     ):
         raise ValidationError(
-            "An accepted application cannot be withdrawn while it has a confirmed booking."
+            "An accepted application cannot be withdrawn while it has a "
+            "confirmed booking."
         )
-    application.status = ApplicationStatus.WITHDRAWN
-    application.save(update_fields=["status"])
-    log_action(application.student.user, "application_withdrawn", application)
+
+
+@transaction.atomic
+def transition_application(application, *, target_status, actor, reason=""):
+    """Move an application to `target_status`, applying the P3-03 rules.
+
+    This is the only supported way to change `Application.status`. It takes a
+    row lock first, so two officers deciding the same application at the same
+    moment are serialised and the second one is judged against the status the
+    first one actually saved.
+    """
+    # `academic_period` is nullable, and PostgreSQL refuses FOR UPDATE on the
+    # nullable side of an outer join, so it is not selected here.
+    locked = (
+        Application.objects.select_for_update()
+        .select_related("student__user")
+        .get(pk=application.pk)
+    )
+    reason = (reason or "").strip()
+
+    if target_status not in ApplicationStatus.values:
+        raise ValidationError(f"{target_status!r} is not an application status.")
+
+    permitted = APPLICATION_TRANSITIONS[locked.status]
+    if target_status not in permitted:
+        if permitted:
+            options = ", ".join(_status_label(status) for status in permitted)
+            detail = f"it can only move to {options}"
+        else:
+            detail = "it is final"
+        raise ValidationError(
+            f"An application that is {_status_label(locked.status)} cannot "
+            f"become {_status_label(target_status)}: {detail}."
+        )
+
+    _check_actor_may_transition(locked, target_status=target_status, actor=actor)
+
+    if target_status in REASON_REQUIRED_STATUSES and not reason:
+        raise ValidationError(
+            f"A reason is required when moving an application to "
+            f"{_status_label(target_status)}."
+        )
+
+    if target_status in COMPLETENESS_GATED_STATUSES:
+        validate_application_completeness(locked, target_status=target_status)
+
+    if target_status == ApplicationStatus.WITHDRAWN:
+        _check_withdrawal_is_allowed(locked)
+
+    changed = ["status"]
+    locked.status = target_status
+    if target_status == ApplicationStatus.SUBMITTED:
+        locked.submitted_at = timezone.now()
+        changed.append("submitted_at")
+    if target_status in DECISION_STATUSES:
+        locked.decided_by = actor
+        locked.decided_at = timezone.now()
+        changed += ["decided_by", "decided_at"]
+    if reason:
+        locked.decision_reason = reason
+        changed.append("decision_reason")
+    locked.save(update_fields=changed)
+
+    # Audit inside the transaction: a failed audit write must not leave the
+    # status change committed on its own (conventions.md, shared audit).
+    log_action(actor, f"application_{target_status}", locked)
+
+    # Notify only once the transition is actually committed, so a rollback
+    # cannot tell a student about a status change that never happened.
+    recipient = locked.student.user
+    subject, body = _transition_notification(locked, reason=reason)
+    transaction.on_commit(lambda: notify(recipient, subject, body))
+
+    # Keep the caller's instance in step with the row we locked and saved,
+    # otherwise callers keep reading the pre-transition values.
+    for field in changed:
+        setattr(application, field, getattr(locked, field))
     return application
 
 
+def _transition_notification(application, *, reason):
+    if application.status == ApplicationStatus.SUBMITTED:
+        return (
+            "Application submitted",
+            f"Your accommodation application #{application.pk} has been submitted.",
+        )
+    body = f"Your application status is now: {application.get_status_display()}."
+    if reason:
+        body = f"{body}\n\n{reason}"
+    return (f"Application #{application.pk} update", body)
+
+
+def submit_application(application, *, actor=None):
+    return transition_application(
+        application,
+        target_status=ApplicationStatus.SUBMITTED,
+        actor=actor or application.student.user,
+    )
+
+
+def withdraw_application(application, *, actor=None):
+    return transition_application(
+        application,
+        target_status=ApplicationStatus.WITHDRAWN,
+        actor=actor or application.student.user,
+    )
+
+
+@transaction.atomic
 def decide_application(
     application, *, staff_user, status, decision_reason="", officer_notes=""
 ):
-    if application.status not in STAFF_DECISION_SOURCE_STATUSES:
-        raise ValidationError(
-            "Only submitted, under-review, or incomplete applications can be decided."
-        )
-    if status not in STAFF_DECISION_STATUSES:
-        raise ValidationError("Invalid decision status.")
-    decision_reason = (decision_reason or "").strip()
-    if status == ApplicationStatus.REJECTED and not decision_reason:
-        raise ValidationError("A reason is required when rejecting an application.")
-    application.status = status
-    application.decision_reason = decision_reason
-    application.officer_notes = officer_notes
-    application.decided_by = staff_user
-    application.decided_at = timezone.now()
-    application.save(
-        update_fields=[
-            "status",
-            "decision_reason",
-            "officer_notes",
-            "decided_by",
-            "decided_at",
-        ]
+    """The staff-facing wrapper: a transition plus the officer's private notes."""
+    transition_application(
+        application,
+        target_status=status,
+        actor=staff_user,
+        reason=decision_reason,
     )
-    log_action(staff_user, f"application_{status}", application)
-    notify(
-        application.student.user,
-        f"Application #{application.pk} update",
-        f"Your application status is now: {application.get_status_display()}.",
-    )
+    if officer_notes != application.officer_notes:
+        application.officer_notes = officer_notes
+        application.save(update_fields=["officer_notes"])
     return application
 
 
+# --------------------------------------------------------------------------
+# Document and guarantor check transitions (P3-03).
+#
+# `pending` and `more_info` are undecided states; `accepted` and `rejected`
+# are decided. An officer may correct a decision, but a decided check cannot
+# drop back to undecided -- the student uploads a replacement instead, which
+# arrives as a new pending document.
+# --------------------------------------------------------------------------
+CHECK_TRANSITIONS = {
+    CheckStatus.PENDING: (
+        CheckStatus.MORE_INFO,
+        CheckStatus.ACCEPTED,
+        CheckStatus.REJECTED,
+    ),
+    CheckStatus.MORE_INFO: (
+        CheckStatus.PENDING,
+        CheckStatus.ACCEPTED,
+        CheckStatus.REJECTED,
+    ),
+    CheckStatus.ACCEPTED: (CheckStatus.REJECTED,),
+    CheckStatus.REJECTED: (CheckStatus.ACCEPTED,),
+}
+
+
+def _check_transition_is_allowed(current, target, *, subject):
+    if target not in CheckStatus.values:
+        raise ValidationError(f"Invalid {subject} check status.")
+    permitted = CHECK_TRANSITIONS[current]
+    if target not in permitted:
+        options = ", ".join(CheckStatus(status).label.lower() for status in permitted)
+        raise ValidationError(
+            f"A {subject} marked {CheckStatus(current).label.lower()} can only "
+            f"move to {options}."
+        )
+
+
+@transaction.atomic
 def review_document(document, *, staff_user, status):
-    if status not in CheckStatus.values:
-        raise ValidationError("Invalid document check status.")
+    _check_transition_is_allowed(document.status, status, subject="document")
     document.status = status
     document.save(update_fields=["status"])
     log_action(staff_user, f"document_{status}", document)
     return document
 
 
+@transaction.atomic
 def review_application_guarantor(link, *, staff_user, status, note=""):
-    if status not in CheckStatus.values:
-        raise ValidationError("Invalid guarantor check status.")
+    _check_transition_is_allowed(link.status, status, subject="guarantor")
     link.status = status
     link.note = note
     link.reviewed_by = staff_user

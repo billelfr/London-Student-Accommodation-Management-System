@@ -42,6 +42,8 @@ transition_application(application, *, target_status, actor, reason="") -> Appli
 
 Serine owns the transition table and completeness matrix. The agreed rules must be written next to the implementation and tested. Booking creation may require an accepted application; the booking service enforces that requirement itself rather than trusting the staff page.
 
+Both are implemented in `apps/students/services.py` and documented in [students-validation.md](students-validation.md) sections 6 and 6b. `APPLICATION_TRANSITIONS` is the table and `transition_application` is the only supported way to change `Application.status` — do not assign to it anywhere else. `validate_application_completeness` takes an optional keyword-only `target_status` (default `submitted`) so one matrix gates both submission and acceptance. An application reaches `accepted` only through `under_review` or `wait_listed`; `submitted` has no direct edge to a decision.
+
 ### Booking and agreement (Lead)
 
 ```python

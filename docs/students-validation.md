@@ -1,8 +1,10 @@
-# Students app validation against the baseline (task P1-03)
+# Students app validation and application rules (tasks P1-03 and P3-03)
 
 **Owner:** Serine · **Scope:** `apps/students` only · **Baseline:** the SQL schema (PostgreSQL)
 **Compared:** `apps/students/models.py` and `apps/students/migrations/0001_initial.py`
-**Baseline file path:** `docs/schema.dbml` 
+**Baseline file path:** `docs/schema.dbml`
+
+Sections 1–5 and 8–9 are the P1-03 schema validation. Sections 6, 6b, 7 and 11 are the P3-03 transition table and completeness matrix, which turn the P1-03 proposals into enforced rules.
 
 
 ## 1. Summary
@@ -10,8 +12,8 @@
 - All 8 students-related tables of the baseline exist as Django models, with the same columns, the same foreign keys and the same unique rules.
 - Both enums (`application_status`, `check_status`) have identical values.
 - The differences are conventions (section 3) and decisions the baseline leaves open (section 5).
-- The baseline has **no ON DELETE rules and no status rules**. Everything in sections 5 and 6 is a decision that needs the team leader's confirmation.
-- 21 tests cover the constraints, defaults and deletion behaviour (section 8).
+- The baseline has **no ON DELETE rules and no status rules**. Section 5 is still a set of decisions for the team leader; section 6 is no longer a proposal — P3-03 implements it.
+- 121 tests cover the constraints, defaults, deletion behaviour, endpoints, the transition table and the completeness matrix (section 10).
 
 ## 2. Table mapping
 
@@ -137,9 +139,9 @@ The baseline declares every foreign key without an ON DELETE rule, which means P
 
 **Important interaction:** `Student.user` is CASCADE but `Application.student` is PROTECT. Deleting a user who has applications therefore fails with a `ProtectedError`. That is the safe outcome (financial and history records must not disappear), and a test proves it. Users should be deactivated (`is_active = false`), not deleted.
 
-## 6. Status rules (to confirm with the leader)
+## 6. Status rules — implemented in task P3-03
 
-The baseline has no transition rules. This is the proposed set, taken from the project brief (to complete, under review, accepted, refused, wait-listed, withdrawn).
+The baseline has no transition rules. The set below was proposed here in P1-03 and is now executable: `services.APPLICATION_TRANSITIONS` **is** this table, and `transition_application()` is the only supported way to change `Application.status`.
 
 **Allowed transitions for `application.status`:**
 
@@ -153,29 +155,68 @@ The baseline has no transition rules. This is the proposed set, taken from the p
 | accepted | withdrawn (only while no confirmed booking exists) |
 | rejected, withdrawn | none (final) |
 
+Note the consequence of the second row: **`submitted` has no edge to a decision.** An officer takes an application `under_review` first. This is what the table said in P1-03, but the code written before P3-03 allowed `submitted → accepted` directly, so this is a behaviour change — see section 11.
+
+**Who may drive a transition:** `submitted` and `withdrawn` express the student's own intent and may be driven by the applicant or by staff; the five staff outcomes may only be driven by a user holding `accommodation_officer`, `residence_manager` or `manager`. The service enforces this in addition to the `role_required` decorator on the views, because ownership is a business rule rather than a page-level permission.
+
 **Field rules per status:**
 
-| Status | Must be set |
-|---|---|
-| submitted and later | `submitted_at` |
-| accepted, rejected, wait_listed | `decided_by`, `decided_at` |
-| rejected | `decision_reason` (the brief says a refusal keeps its date and reason) |
+| Status | Must be set | Enforced by |
+|---|---|---|
+| submitted and later | `submitted_at` | stamped by `transition_application` |
+| accepted, rejected, wait_listed | `decided_by`, `decided_at` | stamped by `transition_application` |
+| rejected | `decision_reason` | `REASON_REQUIRED_STATUSES` |
+| incomplete | `decision_reason` | `REASON_REQUIRED_STATUSES` — added in P3-03, see section 11 |
 
-`check_status` (documents and guarantor checks): `pending` can go to `more_info`, `accepted` or `rejected`; `more_info` goes back to `pending` when the student replies.
+`check_status` (documents and guarantor checks) is enforced by `services.CHECK_TRANSITIONS`: `pending` → `more_info`, `accepted`, `rejected`; `more_info` → `pending`, `accepted`, `rejected`; a decided check may be corrected (`accepted` ↔ `rejected`) but cannot return to an undecided state — the student uploads a replacement, which arrives as a new `pending` document.
+
+## 6b. Completeness matrix — implemented in task P3-03
+
+`services.APPLICATION_COMPLETENESS` is a list of rules; each one names the statuses it gates, so requirements tighten as the application advances. `validate_application_completeness(application, *, target_status=SUBMITTED)` raises a `ValidationError` carrying **every** unmet rule, so a student fixes the whole file in one pass. `completeness_report()` returns the same rules as a checklist for the application pages.
+
+| # | Rule | submitted | accepted |
+|---|---|---|---|
+| 1 | `academic_period` is set | required | required |
+| 2 | the stay `[arrival_date, end_date)` overlaps that period | required | required |
+| 3 | at least one accommodation choice | required | required |
+| 4 | choice ranks are 1..n with no gaps | required | required |
+| 5 | a passport/ID and a proof of enrolment are uploaded and not rejected | required | required |
+| 6 | at least one guarantor is linked | required | required |
+| 7 | every linked guarantor has an identity document | required | required |
+| 8 | both required documents have been **accepted** | — | required |
+| 9 | at least one guarantor check has been **accepted** | — | required |
+
+Rule 2 uses the same half-open interval as the availability contract in `conventions.md`, so the two cannot disagree about the final day of a stay.
+
+Rules 5, 7 and 8 need `doc_type` to be a controlled vocabulary: "Passport", "passport" and "passeport" are three different requirements to a string comparison. P3-03 therefore adds `DocumentType` choices and the `document_doc_type_valid` check constraint (migration `students/0003`), which closes G6 for documents.
 
 ## 7. Gaps and decisions needed
 
-| # | Gap | Proposed decision |
+| # | Gap | Status |
 |---|---|---|
-| G1 | A rejected application can be saved without `decision_reason` or `decided_at` | enforce in a `services.py` function, or add a check constraint |
-| G2 | `decided_by`/`decided_at` are not tied to the status | same function as G1 |
-| G3 | Status transitions are not enforced anywhere | one `change_status()` service applying the table in section 6 |
-| G4 | `submitted` does not require `submitted_at` | set it in the same service when the status becomes `submitted` |
-| G5 | `channel` is free text | add choices: online, reception, email |
-| G6 | The database does not reject unknown enum values (D5) | acceptable if all writes go through the model; otherwise add `CheckConstraint`s on `status` |
-| G7 | `ApplicationGuarantor.reviewed_by` deletion is not tested | add one test |
+| G1 | A rejected application can be saved without `decision_reason` or `decided_at` | **Closed** in P3-03 — `REASON_REQUIRED_STATUSES` and the `decided_*` stamping in `transition_application` |
+| G2 | `decided_by`/`decided_at` are not tied to the status | **Closed** in P3-03 — same function |
+| G3 | Status transitions are not enforced anywhere | **Closed** in P3-03 — `APPLICATION_TRANSITIONS` + `transition_application` |
+| G4 | `submitted` does not require `submitted_at` | **Closed** in P3-03 — stamped on the transition |
+| G5 | `channel` is free text | **Open.** Out of scope for P3-03; still needs choices (online, reception, email) and a check constraint |
+| G6 | The database does not reject unknown enum values (D5) | **Partly closed.** `application.status`, `check_status` and now `document.doc_type` all carry check constraints |
+| G7 | `ApplicationGuarantor.reviewed_by` deletion is not tested | **Open** |
 
-I did not change any model or migration. If G1 to G6 are accepted, they are code changes and possibly a migration, which only the team leader merges.
+## 11. Behaviour changes introduced by P3-03 (for review)
+
+These tighten rules the code previously left open. Each one is a deliberate choice, not a side effect, and the lead should confirm them.
+
+1. **`submitted` can no longer be decided directly.** The officer takes the application `under_review` first. This is what section 6 has said since P1-03; the pre-P3-03 code disagreed with its own documentation. It also makes "nobody has looked at this yet" a distinguishable state for the P4-02 pipeline reports. Six existing tests gained an explicit under-review step.
+2. **`incomplete` now requires a reason,** like `rejected`. Telling a student their file is incomplete without saying what is missing is not actionable; the reason is included in the notification.
+3. **Submission now requires a complete file,** not just one accommodation choice. The nine rules are in section 6b.
+4. **`doc_type` is a fixed list** (`DocumentType`) rather than free text, with a database check constraint. Existing free-text values in tests were migrated to the new values; there is no production data.
+5. **A decided document or guarantor check cannot return to `pending`.** It may be corrected between `accepted` and `rejected`.
+6. **Notifications are sent on commit** (`transaction.on_commit`), so a rolled-back transition can no longer tell a student about a status change that never happened.
+7. **`transition_application` takes a row lock** on the application before judging it, so two officers deciding at the same moment are serialised.
+
+**Cross-app note (P3-01):** `bookings.services.create_offer` already refuses an application that is not `accepted`, and nothing outside `apps/students` writes `Application.status`. The tightened table does not change that interface — it only changes how an application reaches `accepted`.
+
+**Contract note:** `conventions.md` specifies `validate_application_completeness(application) -> None`. The implementation adds a keyword-only `target_status` that defaults to `submitted`, so the contracted call shape is unchanged; the extra argument is what lets one matrix serve both the submission and the acceptance gates.
 
 ## 8. Cross-app coordination
 
@@ -184,14 +225,20 @@ I did not change any model or migration. If G1 to G6 are accepted, they are code
 ## 9. Migration check
 
 Command: `python manage.py makemigrations --check --dry-run`
-Result: No changes detected
+Result: No changes detected.
+
+P3-03 adds one migration, `students/0003_alter_document_doc_type_and_more`: `doc_type` gains `choices` and the `document_doc_type_valid` check constraint. No column is added, removed or made narrower, and no data is lost.
 
 ## 10. Tests
 
-File: `apps/students/tests.py`. Run: `python manage.py test apps.students`.
+Run: `python manage.py test apps.students` — **121 tests, all passing**. Whole project: 326.
 
-| Group | Count | What it proves |
-|---|---|---|
-| Constraints | 7 | date checks, one profile per user, unique rank, unique guarantor check |
-| Defaults | 3 | draft, pending, upload time |
-| Deletion behaviour | 11 | the table in section 5 |
+| Group | File | Count | What it proves |
+|---|---|---|---|
+| Constraints | `tests.py` | 7 | date checks, one profile per user, unique rank, unique guarantor check |
+| Defaults | `tests.py` | 3 | draft, pending, upload time |
+| Deletion behaviour | `tests.py` | 11 | the table in section 5 |
+| Endpoints and roles | `tests.py`, `test_permissions.py`, `test_post_only_views.py`, `test_review_views.py` | 27 | ownership, role boundaries, POST-only, staff review views |
+| Decisions | `test_decision_form.py`, `test_decision_service.py` | 10 | the rejection reason rule at both layers |
+| **Transition table (P3-03)** | `test_transitions.py` | **33** | all 64 ordered status pairs against section 6, field rules, actor rules, locking, notification, audit, and the pages offering only legal outcomes |
+| **Completeness matrix (P3-03)** | `test_completeness.py` | **30** | every rule in section 6b blocks a file when unmet, at both stages, plus a coverage guard that fails if a rule is added without a test |
