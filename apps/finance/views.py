@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db.models import Case, DecimalField, F, OuterRef, Q, Subquery, Sum, Value, When
+from django.db.models import DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -27,6 +27,7 @@ from .forms import (
     PaymentForm,
 )
 from .models import Deposit, Invoice, InvoiceLine, Payment, PaymentAllocation
+from .reporting import finance_report, invoices_with_totals
 from .services import (
     allocate_payment,
     cancel_payment,
@@ -43,44 +44,14 @@ from .services import (
 # command so the two cannot drift apart unnoticed.
 FINANCE_ROLES = ("finance", "manager")
 
+
+@login_required
+@role_required(*FINANCE_ROLES)
+def report(request):
+    return render(request, "finance/report.html", finance_report())
+
 MONEY = DecimalField(max_digits=12, decimal_places=2)
 ZERO = Value(Decimal("0.00"), output_field=MONEY)
-
-
-def _money_subquery(queryset):
-    return Coalesce(
-        Subquery(
-            queryset.values("invoice").annotate(total=Sum("amount")).values("total"),
-            output_field=MONEY,
-        ),
-        ZERO,
-        output_field=MONEY,
-    )
-
-
-def invoices_with_totals():
-    """Invoices annotated with their line total, allocated amount and balance.
-
-    Cancelled payments are excluded from the allocated amount. That is the
-    provisional reading of finding F-05 in docs/schema-finance-operations.md, which
-    is still awaiting a decision from the lead. The canonical balance calculation
-    belongs to `outstanding_balance` in P3-04; this annotation exists so operational
-    lists can show a figure, and should be replaced by that service when it lands.
-    """
-    return Invoice.objects.annotate(
-        total_amount=_money_subquery(InvoiceLine.objects.filter(invoice=OuterRef("pk"))),
-        allocated_amount=_money_subquery(
-            PaymentAllocation.objects.filter(
-                invoice=OuterRef("pk"), payment__cancelled_at__isnull=True
-            )
-        ),
-    ).annotate(
-        balance=Case(
-            When(is_cancelled=True, then=Value(Decimal("0.00"), output_field=MONEY)),
-            default=F("total_amount") - F("allocated_amount"),
-            output_field=MONEY,
-        )
-    )
 
 
 def _invoice_is_editable(invoice):

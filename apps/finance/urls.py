@@ -6,6 +6,7 @@ from . import views
 app_name = "finance"
 
 urlpatterns = [
+    path("reports/", views.report, name="report"),
     path("invoices/", views.invoice_list, name="invoice_list"),
     path("invoices/new/", views.invoice_create, name="invoice_create"),
     path("invoices/generate/", views.invoice_generate, name="invoice_generate"),
