@@ -1,17 +1,18 @@
-"""Schema reconciliation tests for the operations app (task P1-04).
+"""Schema reconciliation and workflow tests for the operations app (P1-04, P2-04, P3-05).
 
-Companion to apps/finance/tests.py. These assert the database behaviour claimed in
-docs/schema-finance-operations.md §2: enum check constraints, rating ranges,
-deletion policy, and the retention rules for messages and audit entries.
+Companion to apps/finance/tests.py. Asserts the database behaviour claimed in
+docs/schema-finance-operations.md §2 (enum check constraints, rating ranges,
+deletion policy, message/audit retention), P2-04 CRUD/permissions/filters, and
+P3-05 lifecycle transitions, audit logging, and property availability sync.
 
-Phase 1 scope only — no triage, assignment or complaint workflow, which is P3-05.
 Constraint violations are database-level, so each is wrapped in its own
 ``transaction.atomic`` block. Run on PostgreSQL, not SQLite.
 """
 
-from datetime import timedelta
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
@@ -28,7 +29,9 @@ from apps.properties.models import (
     Floor,
     Residence,
     SharedFacility,
+    Unavailability,
 )
+from apps.properties.services import is_available
 from apps.students.services import register_student
 
 from .models import (
@@ -42,6 +45,13 @@ from .models import (
     RequestStatus,
     UrgencyLevel,
     WorkOrder,
+)
+from .forms import ComplaintResponseForm
+from .services import (
+    create_work_order,
+    respond_to_complaint,
+    triage_maintenance_request,
+    update_work_order,
 )
 
 
@@ -501,7 +511,7 @@ class StaffRequestTests(OperationsViewFixtureMixin, TestCase):
         self.assertEqual(maintenance_request.status, RequestStatus.SCHEDULED)
 
     def test_marking_resolved_stamps_the_resolution_time(self):
-        maintenance_request = self.make_request()
+        maintenance_request = self.make_request(status=RequestStatus.IN_PROGRESS)
         self.client.post(
             reverse("operations:request_triage", args=[maintenance_request.pk]),
             {
@@ -564,7 +574,7 @@ class StaffRequestTests(OperationsViewFixtureMixin, TestCase):
                 "observations": "",
             },
         )
-        self.assertContains(response, "not both")
+        self.assertContains(response, "Assign exactly one")
         self.assertEqual(maintenance_request.work_orders.count(), 0)
 
     def test_work_order_edit_rejects_an_unrelated_request(self):
@@ -770,3 +780,334 @@ class OperationsPermissionTests(OperationsViewFixtureMixin, TestCase):
         for name in self.STUDENT_URLS:
             with self.subTest(name=name):
                 self.assertEqual(self.client.get(reverse(name)).status_code, 403)
+
+
+# =========================================================================== #
+# Task P3-05 — Lifecycle transitions, audit logging, and availability sync
+# =========================================================================== #
+
+
+class OperationsLifecycleAndAvailabilityTests(TestCase):
+    def setUp(self):
+        self.student = register_student(
+            email="ops_student@example.com",
+            password="StrongPass123!",
+            first_name="Sam",
+            last_name="Lee",
+        )
+        maint_role, _ = Role.objects.get_or_create(name="maintenance")
+        rm_role, _ = Role.objects.get_or_create(name="residence_manager")
+        self.technician = User.objects.create_user(
+            email="tech@example.com",
+            password="StrongPass123!",
+            role=maint_role,
+        )
+        self.residence_manager = User.objects.create_user(
+            email="rm@example.com",
+            password="StrongPass123!",
+            role=rm_role,
+        )
+        self.residence = Residence.objects.create(
+            code="OPS1",
+            name="Ops Hall",
+            address="10 Ops Street",
+            borough="Camden",
+            postcode="NW1 2BB",
+        )
+        building = Building.objects.create(residence=self.residence, name="Main")
+        floor = Floor.objects.create(building=building, floor_number=1)
+        room_type = AccommodationType.objects.create(name="Studio", capacity=1)
+        self.room = Accommodation.objects.create(
+            code="OPS1-M-101",
+            floor=floor,
+            type=room_type,
+            room_number="101",
+            capacity=1,
+        )
+        facility = Facility.objects.create(name="Laundry")
+        self.shared_facility = SharedFacility.objects.create(
+            residence=self.residence,
+            facility=facility,
+            name="Ground Floor Laundry",
+            is_bookable=False,
+        )
+        self.category = IncidentCategory.objects.create(name="Plumbing", target_hours=24)
+        self.complaint_type = ComplaintType.objects.create(name="Noise")
+        self.request_obj = MaintenanceRequest.objects.create(
+            request_number="MR-20261220-TEST01",
+            student=self.student,
+            residence=self.residence,
+            accommodation=self.room,
+            category=self.category,
+            description="Burst pipe under sink",
+            urgency=UrgencyLevel.HIGH,
+        )
+
+    def test_maintenance_lifecycle_updates_availability_and_writes_audit_log(self):
+        today = timezone.localdate()
+        self.assertTrue(is_available(self.room, today, today + timedelta(days=3)))
+
+        # Scheduling a work order transitions NEW -> SCHEDULED and blocks availability
+        wo = create_work_order(
+            self.request_obj,
+            technician=self.technician,
+            scheduled_at=timezone.now(),
+            actor=self.residence_manager,
+        )
+        self.request_obj.refresh_from_db()
+        self.assertEqual(self.request_obj.status, RequestStatus.SCHEDULED)
+        self.assertFalse(is_available(self.room, today, today + timedelta(days=3)))
+        self.assertTrue(
+            Unavailability.objects.filter(
+                request=self.request_obj, end_date__isnull=True
+            ).exists()
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="work_order_created", entity_id=wo.pk
+            ).exists()
+        )
+
+        # Updating a work order persists changes and logs an audit entry
+        update_work_order(
+            wo,
+            diagnosis="Loose valve",
+            work_done="Replaced washer",
+            duration_minutes=45,
+            actor=self.technician,
+        )
+        wo.refresh_from_db()
+        self.assertEqual(wo.duration_minutes, 45)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="work_order_updated", entity_id=wo.pk
+            ).exists()
+        )
+
+        # Resolve request -> closes unavailability and restores availability from today
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.RESOLVED,
+            actor=self.technician,
+        )
+        self.request_obj.refresh_from_db()
+        self.assertEqual(self.request_obj.status, RequestStatus.RESOLVED)
+        self.assertIsNotNone(self.request_obj.resolved_at)
+        self.assertFalse(
+            Unavailability.objects.filter(
+                request=self.request_obj, end_date__isnull=True
+            ).exists()
+        )
+        self.assertTrue(is_available(self.room, today, today + timedelta(days=3)))
+
+        # Close request -> terminal; further transition must fail
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.CLOSED,
+            actor=self.residence_manager,
+        )
+        with self.assertRaises(ValidationError):
+            triage_maintenance_request(
+                self.request_obj,
+                status=RequestStatus.IN_PROGRESS,
+                actor=self.residence_manager,
+            )
+
+    def test_work_order_rejects_both_technician_and_external_provider(self):
+        with self.assertRaises(ValidationError):
+            create_work_order(
+                self.request_obj,
+                technician=self.technician,
+                external_provider="Acme Plumbing",
+                actor=self.residence_manager,
+            )
+
+    def test_work_order_requires_exactly_one_assignee(self):
+        with self.assertRaises(ValidationError):
+            create_work_order(self.request_obj, actor=self.residence_manager)
+
+    def test_resolved_request_must_be_reopened_before_work_order_changes(self):
+        work_order = create_work_order(
+            self.request_obj,
+            technician=self.technician,
+            actor=self.residence_manager,
+        )
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.IN_PROGRESS,
+            actor=self.residence_manager,
+        )
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.RESOLVED,
+            actor=self.residence_manager,
+        )
+
+        with self.assertRaises(ValidationError):
+            create_work_order(
+                self.request_obj,
+                technician=self.technician,
+                actor=self.residence_manager,
+            )
+        with self.assertRaises(ValidationError):
+            update_work_order(
+                work_order,
+                diagnosis="Late update",
+                actor=self.residence_manager,
+            )
+        self.assertEqual(self.request_obj.work_orders.count(), 1)
+
+    def test_complaint_form_only_offers_valid_next_statuses(self):
+        complaint = Complaint.objects.create(
+            student=self.student,
+            residence=self.residence,
+            type=self.complaint_type,
+            description="Noise complaint",
+            status=RequestStatus.IN_PROGRESS,
+        )
+        form = ComplaintResponseForm(instance=complaint)
+        choices = {value for value, _label in form.fields["status"].choices}
+
+        self.assertIn(RequestStatus.IN_PROGRESS, choices)
+        self.assertIn(RequestStatus.RESOLVED, choices)
+        self.assertNotIn(RequestStatus.SCHEDULED, choices)
+        self.assertNotIn(RequestStatus.NEW, choices)
+
+    def test_waiting_status_blocks_availability_and_resolve_restores_it(self):
+        today = timezone.localdate()
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.WAITING,
+            actor=self.residence_manager,
+        )
+
+        self.assertFalse(is_available(self.room, today, today + timedelta(days=3)))
+        self.assertTrue(
+            Unavailability.objects.filter(
+                request=self.request_obj,
+                start_date=today,
+                end_date__isnull=True,
+            ).exists()
+        )
+
+        triage_maintenance_request(
+            self.request_obj,
+            status=RequestStatus.RESOLVED,
+            actor=self.residence_manager,
+        )
+        self.assertTrue(is_available(self.room, today, today + timedelta(days=3)))
+
+    def test_editing_work_order_schedule_updates_unavailability_start_date(self):
+        scheduled_at = timezone.now() + timedelta(days=2)
+        work_order = create_work_order(
+            self.request_obj,
+            technician=self.technician,
+            scheduled_at=scheduled_at,
+            actor=self.residence_manager,
+        )
+        entry = Unavailability.objects.get(request=self.request_obj)
+        self.assertEqual(entry.start_date, timezone.localdate(scheduled_at))
+
+        revised_at = timezone.now() + timedelta(days=6)
+        update_work_order(
+            work_order,
+            scheduled_at=revised_at,
+            actor=self.residence_manager,
+        )
+        entry.refresh_from_db()
+        self.assertEqual(entry.start_date, timezone.localdate(revised_at))
+
+    def test_utc_schedule_uses_local_calendar_date_for_availability(self):
+        scheduled_at = datetime(2027, 6, 30, 23, 30, tzinfo=dt_timezone.utc)
+        create_work_order(
+            self.request_obj,
+            technician=self.technician,
+            scheduled_at=scheduled_at,
+            actor=self.residence_manager,
+        )
+
+        entry = Unavailability.objects.get(request=self.request_obj)
+        self.assertEqual(entry.start_date, date(2027, 7, 1))
+
+    def test_shared_facility_request_skips_unavailability(self):
+        shared_request = MaintenanceRequest.objects.create(
+            request_number="MR-20261220-TEST02",
+            student=self.student,
+            residence=self.residence,
+            shared_facility=self.shared_facility,
+            category=self.category,
+            description="Washing machine leak",
+            urgency=UrgencyLevel.MEDIUM,
+        )
+        triage_maintenance_request(
+            shared_request,
+            status=RequestStatus.IN_PROGRESS,
+            actor=self.technician,
+        )
+        self.assertFalse(Unavailability.objects.filter(request=shared_request).exists())
+
+    def test_invalid_maintenance_transition_via_view_shows_error(self):
+        self.client.force_login(self.residence_manager)
+        response = self.client.post(
+            reverse("operations:request_triage", kwargs={"pk": self.request_obj.pk}),
+            {
+                "category": self.category.pk,
+                "urgency": UrgencyLevel.HIGH,
+                "status": RequestStatus.CLOSED,  # invalid directly from NEW
+                "description": self.request_obj.description,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Cannot transition maintenance request")
+        self.request_obj.refresh_from_db()
+        self.assertEqual(self.request_obj.status, RequestStatus.NEW)
+
+    def test_complaint_lifecycle_roles_and_audit_log(self):
+        complaint = Complaint.objects.create(
+            student=self.student,
+            residence=self.residence,
+            type=self.complaint_type,
+            description="Loud music after midnight",
+        )
+
+        # Maintenance role cannot access complaints
+        self.client.force_login(self.technician)
+        res = self.client.get(
+            reverse("operations:complaint_detail", kwargs={"pk": complaint.pk})
+        )
+        self.assertEqual(res.status_code, 403)
+
+        # Resolving without response fails
+        with self.assertRaises(ValidationError):
+            respond_to_complaint(
+                complaint,
+                status=RequestStatus.RESOLVED,
+                response="",
+                actor=self.residence_manager,
+            )
+
+        # Valid resolution sets handler, resolved_at, and audit entry
+        respond_to_complaint(
+            complaint,
+            status=RequestStatus.RESOLVED,
+            response="Warning issued to neighbouring flat.",
+            actor=self.residence_manager,
+        )
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.status, RequestStatus.RESOLVED)
+        self.assertEqual(complaint.handled_by, self.residence_manager)
+        self.assertIsNotNone(complaint.resolved_at)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                action="complaint_updated", entity_id=complaint.pk
+            ).exists()
+        )
+
+    def test_student_forbidden_from_staff_operations_routes(self):
+        self.client.force_login(self.student.user)
+        for url in (
+            reverse("operations:request_triage", kwargs={"pk": self.request_obj.pk}),
+            reverse("operations:work_order_create", kwargs={"pk": self.request_obj.pk}),
+            reverse("operations:complaint_list"),
+        ):
+            self.assertEqual(self.client.get(url).status_code, 403)

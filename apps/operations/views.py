@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
 from django.db.models import (
     DateTimeField,
     DurationField,
@@ -33,6 +34,12 @@ from .models import (
     RequestStatus,
     UrgencyLevel,
     WorkOrder,
+)
+from .services import (
+    create_work_order,
+    respond_to_complaint,
+    triage_maintenance_request,
+    update_work_order,
 )
 
 
@@ -257,17 +264,37 @@ def request_detail(request, pk):
 @login_required
 @role_required(*MAINTENANCE_ROLES)
 def request_triage(request, pk):
-    maintenance_request = get_object_or_404(MaintenanceRequest, pk=pk)
+    maintenance_request = get_object_or_404(
+        requests_with_deadline().select_related(
+            "student__user",
+            "residence",
+            "accommodation",
+            "shared_facility",
+            "category",
+        ),
+        pk=pk,
+    )
     if request.method == "POST":
         form = MaintenanceTriageForm(request.POST, instance=maintenance_request)
         if form.is_valid():
-            updated = form.save(commit=False)
-            if updated.status == RequestStatus.RESOLVED and updated.resolved_at is None:
-                updated.resolved_at = timezone.now()
-            updated.save()
-            log_action(request.user, "maintenance_request_updated", updated)
-            messages.success(request, "Request updated.")
-            return redirect("operations:request_detail", pk=maintenance_request.pk)
+            deadline = maintenance_request.deadline
+            maintenance_request.refresh_from_db()
+            maintenance_request.deadline = deadline
+            try:
+                triage_maintenance_request(
+                    maintenance_request,
+                    category=form.cleaned_data["category"],
+                    urgency=form.cleaned_data["urgency"],
+                    status=form.cleaned_data["status"],
+                    description=form.cleaned_data["description"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error("status", exc.message)
+            else:
+                messages.success(request, "Request updated.")
+                return redirect("operations:request_detail", pk=maintenance_request.pk)
+
 
         return render(
             request,
@@ -291,12 +318,18 @@ def work_order_create(request, pk):
     if request.method == "POST":
         form = WorkOrderForm(request.POST)
         if form.is_valid():
-            work_order = form.save(commit=False)
-            work_order.request = maintenance_request
-            work_order.save()
-            log_action(request.user, "work_order_created", work_order)
-            messages.success(request, "Work order created.")
-            return redirect("operations:request_detail", pk=maintenance_request.pk)
+            try:
+                create_work_order(
+                    maintenance_request,
+                    actor=request.user,
+                    **form.cleaned_data,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc.message)
+            else:
+                messages.success(request, "Work order created.")
+                return redirect("operations:request_detail", pk=maintenance_request.pk)
+
     else:
         form = WorkOrderForm()
     return render(
@@ -316,10 +349,18 @@ def work_order_edit(request, pk, work_order_pk):
     if request.method == "POST":
         form = WorkOrderForm(request.POST, instance=work_order)
         if form.is_valid():
-            form.save()
-            log_action(request.user, "work_order_updated", work_order)
-            messages.success(request, "Work order updated.")
-            return redirect("operations:request_detail", pk=maintenance_request.pk)
+            work_order.refresh_from_db()
+            try:
+                update_work_order(
+                    work_order,
+                    actor=request.user,
+                    **form.cleaned_data,
+                )
+            except ValidationError as exc:
+                form.add_error(None, exc.message)
+            else:
+                messages.success(request, "Work order updated.")
+                return redirect("operations:request_detail", pk=maintenance_request.pk)
     else:
         form = WorkOrderForm(instance=work_order)
     return render(
@@ -423,17 +464,19 @@ def complaint_detail(request, pk):
     if request.method == "POST":
         form = ComplaintResponseForm(request.POST, instance=complaint)
         if form.is_valid():
-            updated = form.save(commit=False)
-            updated.handled_by = request.user
-            if (
-                updated.status in (RequestStatus.RESOLVED, RequestStatus.CLOSED)
-                and updated.resolved_at is None
-            ):
-                updated.resolved_at = timezone.now()
-            updated.save()
-            log_action(request.user, "complaint_updated", updated)
-            messages.success(request, "Complaint updated.")
-            return redirect("operations:complaint_detail", pk=complaint.pk)
+            complaint.refresh_from_db()
+            try:
+                respond_to_complaint(
+                    complaint,
+                    status=form.cleaned_data["status"],
+                    response=form.cleaned_data["response"],
+                    actor=request.user,
+                )
+            except ValidationError as exc:
+                form.add_error("status", exc.message)
+            else:
+                messages.success(request, "Complaint updated.")
+                return redirect("operations:complaint_detail", pk=complaint.pk)
     else:
         form = ComplaintResponseForm(instance=complaint)
 

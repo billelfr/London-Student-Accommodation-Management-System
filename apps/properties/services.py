@@ -349,3 +349,62 @@ def create_unavailability(*, actor, **data):
 
 
 
+@transaction.atomic
+def set_maintenance_unavailability(
+    accommodation,
+    *,
+    request,
+    start_date,
+    end_date=None,
+    reason="",
+    actor=None,
+) -> Unavailability:
+    """Create or update an active Unavailability linked to a MaintenanceRequest."""
+    if end_date is not None and end_date < start_date:
+        raise ValidationError("End date cannot be before start date.")
+
+    existing = (
+        Unavailability.objects.filter(
+            accommodation=accommodation,
+            request=request,
+            end_date__isnull=True,
+        )
+        .order_by("-id")
+        .first()
+    )
+    if existing:
+        existing.start_date = start_date
+        existing.end_date = end_date
+        existing.reason = reason or existing.reason
+        existing.save(update_fields=["start_date", "end_date", "reason"])
+        log_action(actor, "unavailability_updated_for_maintenance", existing)
+        return existing
+
+    entry = Unavailability.objects.create(
+        accommodation=accommodation,
+        request=request,
+        start_date=start_date,
+        end_date=end_date,
+        reason=reason,
+    )
+    log_action(actor, "unavailability_created_for_maintenance", entry)
+    return entry
+
+
+@transaction.atomic
+def clear_maintenance_unavailability(
+    request,
+    *,
+    end_date=None,
+    actor=None,
+) -> int:
+    """Close any open Unavailability rows linked to a MaintenanceRequest."""
+    close_date = end_date or timezone.localdate()
+    open_entries = list(
+        Unavailability.objects.filter(request=request, end_date__isnull=True)
+    )
+    for entry in open_entries:
+        entry.end_date = max(close_date, entry.start_date)
+        entry.save(update_fields=["end_date"])
+        log_action(actor, "unavailability_closed_for_maintenance", entry)
+    return len(open_entries)
