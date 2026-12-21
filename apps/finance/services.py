@@ -2,7 +2,7 @@
 
 Implements the contract agreed in docs/conventions.md:
 
-    generate_invoices(agreement, *, through_date) -> list[Invoice]
+    generate_invoices(agreement, *, through_date, actor) -> list[Invoice]
     allocate_payment(payment, invoice_amounts, *, actor) -> list[PaymentAllocation]
     outstanding_balance(student_or_agreement) -> Decimal
 
@@ -110,7 +110,7 @@ def billing_periods(agreement, *, through_date):
 
 
 @transaction.atomic
-def generate_invoices(agreement, *, through_date, actor=None):
+def generate_invoices(agreement, *, through_date, actor):
     """Create any missing invoices for the agreement up to ``through_date``.
 
     Returns only the invoices created by this call, so a repeat call returns an
@@ -156,7 +156,7 @@ def generate_invoices(agreement, *, through_date, actor=None):
             "invoices_generated",
             agreement,
             details={
-                "actor": "system" if actor is None else "user",
+                "actor": "user",
                 "invoice_ids": [invoice.pk for invoice in created],
             },
         )

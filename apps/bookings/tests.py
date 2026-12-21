@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.models import Role
+from apps.operations.models import AuditLog
 from apps.properties.models import (
     Accommodation,
     AccommodationType,
@@ -143,6 +144,32 @@ class BookingServiceAndViewTests(TestCase):
 
         booking.refresh_from_db()
         self.assertEqual(booking.status, BookingStatus.EXPIRED)
+        audit = AuditLog.objects.get(
+            action="booking_offer_expired", entity_id=booking.pk
+        )
+        self.assertIsNone(audit.user)
+        self.assertEqual(
+            audit.details, {"actor": "system", "source": "offer_confirmation"}
+        )
+
+    def test_creating_offer_only_sweeps_expired_offers_for_the_target_room(self):
+        other_room = Accommodation.objects.create(
+            code="RES1-A-102",
+            floor=self.room.floor,
+            type=self.room.type,
+            room_number="102",
+            capacity=1,
+        )
+        unrelated = create_offer(
+            self.other_application, other_room, actor=self.officer
+        )
+        unrelated.offer_expires_at = timezone.now() - timedelta(hours=1)
+        unrelated.save(update_fields=["offer_expires_at"])
+
+        create_offer(self.application, self.room, actor=self.officer)
+
+        unrelated.refresh_from_db()
+        self.assertEqual(unrelated.status, BookingStatus.OFFERED)
 
     def test_non_accepted_application_cannot_receive_offer(self):
         self.application.status = ApplicationStatus.DRAFT

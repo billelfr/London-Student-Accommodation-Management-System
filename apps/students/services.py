@@ -521,15 +521,24 @@ def upload_document(
     _, ext = os.path.splitext(uploaded_file.name)
     safe_name = f"documents/{student.id}/{uuid.uuid4().hex}{ext.lower()}"
     stored_path = default_storage.save(safe_name, uploaded_file)
-    document = Document.objects.create(
-        student=student,
-        application=application,
-        guarantor=guarantor,
-        doc_type=doc_type,
-        file_path=stored_path,
-        status=CheckStatus.PENDING,
-    )
-    log_action(student.user, "document_uploaded", document)
+    try:
+        document = Document.objects.create(
+            student=student,
+            application=application,
+            guarantor=guarantor,
+            doc_type=doc_type,
+            file_path=stored_path,
+            status=CheckStatus.PENDING,
+        )
+        log_action(student.user, "document_uploaded", document)
+    except Exception:
+        # Storage is outside the database transaction; remove the file if the
+        # document row or its audit event fails so an orphan is not left behind.
+        try:
+            default_storage.delete(stored_path)
+        except Exception:
+            pass
+        raise
     return document
 
 

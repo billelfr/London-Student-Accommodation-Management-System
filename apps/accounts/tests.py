@@ -68,7 +68,10 @@ class AccountAuthenticationTests(TestCase):
         role_admin = admin.site._registry[Role]
         request = RequestFactory().get("/admin/accounts/user/")
         request.user = self.manager
+        self.assertFalse(admin.site.has_permission(request))
         self.assertFalse(user_admin.has_module_permission(request))
+        # RoleAdmin's manager hook is defense in depth; AdminSite denies this
+        # default manager first because account forms do not grant is_staff.
         self.assertTrue(role_admin.has_module_permission(request))
         self.assertFalse(user_admin.has_delete_permission(request))
 

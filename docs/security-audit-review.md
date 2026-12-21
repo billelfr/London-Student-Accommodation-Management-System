@@ -17,7 +17,7 @@ are not audit records.
 | Area and endpoints | Access rule | State-change audit |
 |---|---|---|
 | Account and role administration: account/user list, detail, create, edit, toggle-active, role list/create/edit | `manager`; superuser bypass through `role_required` | Create, update, activate, and deactivate events identify the account; role create/update events identify the role. Create/edit/toggle handlers are atomic with their audit write. Route aliases use the same guarded views. |
-| Django admin: user and role changes; audit log list/detail | Django admin requires active staff access. User admin is superuser-only; role admin requires `manager` or superuser. Audit log viewing additionally requires `manager` role or superuser. User deletion is disabled; role deletion is audited. Audit log is read-only. | User/role changes through admin are logged in an atomic save; role deletion is logged before removal. |
+| Django admin: user and role changes; audit log list/detail | Django AdminSite first requires an active `is_staff` user. Account administration forms never grant `is_staff`, so accounts created through the application cannot reach Django admin; current practical access is superuser-only. Per-model manager/superuser checks remain defense in depth, and audit-log viewing additionally requires manager role or superuser after the AdminSite gate. User deletion is disabled; role deletion is audited. Audit log is read-only. | User/role changes through admin are logged in an atomic save; role deletion is logged before removal. |
 | Signup, login, logout | Signup is public; login/logout use Django authentication views | Successful student signup logs `student_registered`. Login attempts and reads do not currently create audit rows. |
 | Student profile, guarantors, applications, choices, attachments, and document upload | `student` role; record queries are scoped to the signed-in student's profile/application. Staff directory and review pages require `accommodation_officer`, `residence_manager`, or `manager`. | Student writes and application transitions log the student or staff actor and affected object. Document upload and document/guarantor review are logged. Service mutations are atomic with audit writes. |
 | Residence, accommodation, rate, and unavailability management | `accommodation_officer`, `residence_manager`, or `manager` | Create/update/status/unavailability writes log actor and affected record. Property service mutations are atomic with audit writes. Django admin is limited to the same roles and audits model/inline writes; status history is read-only. |
@@ -38,7 +38,10 @@ are not audit records.
   invoice audit details include the generated invoice IDs and whether generation
   was user initiated or automated.
 - Offer expiry used a bulk update with no audit trail. It now locks and records
-  each expired booking, identifying the actor as the system.
+  each expired booking, identifying the actor as the system. Both expiry paths
+  use the same system actor/details; scheduled sweeps lock in primary-key order
+  and skip rows held by a concurrent sweep. Offer creation expires rows only in
+  its target accommodation instead of sweeping unrelated rooms.
 - Booking and agreement lifecycle services now require callers to pass the real
   actor. They no longer attribute staff/system changes to the booking student.
 - User/role changes through Django admin are audited too; account deletion is

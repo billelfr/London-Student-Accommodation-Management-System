@@ -59,7 +59,7 @@ Agreements are created only for confirmed bookings and use the shared `select_ra
 ### Finance (Firas; agreement input coordinated with Lead)
 
 ```python
-generate_invoices(agreement, *, through_date) -> list[Invoice]
+generate_invoices(agreement, *, through_date, actor) -> list[Invoice]
 allocate_payment(payment, invoice_amounts, *, actor) -> list[PaymentAllocation]
 outstanding_balance(student_or_agreement) -> Decimal
 ```

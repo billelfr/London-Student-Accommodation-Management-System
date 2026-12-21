@@ -16,14 +16,17 @@ DEFAULT_OFFER_EXPIRY_DAYS = 7
 
 
 @transaction.atomic
-def expire_offers(*, now=None):
+def expire_offers(*, now=None, accommodation=None):
     """Close expired offers while retaining their booking rows for history."""
     now = now or timezone.now()
-    expired = Booking.objects.select_for_update().filter(
+    expired = Booking.objects.filter(
         status=BookingStatus.OFFERED,
         offer_expires_at__isnull=False,
         offer_expires_at__lte=now,
     )
+    if accommodation is not None:
+        expired = expired.filter(accommodation=accommodation)
+    expired = expired.order_by("pk").select_for_update(skip_locked=True)
     count = 0
     for booking in expired:
         booking.status = BookingStatus.EXPIRED
@@ -49,7 +52,8 @@ def create_offer(
     actor,
 ):
     now = timezone.now()
-    expire_offers(now=now)
+    # Only this room can block the new offer; the scheduled command sweeps all rooms.
+    expire_offers(now=now, accommodation=room)
     start_date = start_date or application.arrival_date
     end_date = end_date or application.end_date
     if end_date <= start_date:
@@ -126,9 +130,10 @@ def confirm(booking, *, actor):
             current.save(update_fields=["status", "closed_at"])
             expired = True
             log_action(
-                actor,
+                None,
                 "booking_offer_expired",
                 current,
+                details={"actor": "system", "source": "offer_confirmation"},
             )
         else:
             if not is_available(

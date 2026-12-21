@@ -2,12 +2,11 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
-from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 
-from .forms import RoleForm, UserCreateForm, UserUpdateForm
-from .forms import EmailAuthenticationForm
+from .decorators import atomic_post
+from .forms import EmailAuthenticationForm, RoleForm, UserCreateForm, UserUpdateForm
 from .models import Role
 from .permissions import role_required
 from .services import log_action
@@ -70,7 +69,7 @@ def account_detail(request, pk):
 
 @login_required
 @role_required(MANAGER_ROLE)
-@transaction.atomic
+@atomic_post
 def account_create(request):
     if request.method == "POST":
         form = UserCreateForm(request.POST)
@@ -86,7 +85,7 @@ def account_create(request):
 
 @login_required
 @role_required(MANAGER_ROLE)
-@transaction.atomic
+@atomic_post
 def account_update(request, pk):
     account = get_object_or_404(User, pk=pk)
     if request.method == "POST":
@@ -107,7 +106,7 @@ def account_update(request, pk):
 
 @login_required
 @role_required(MANAGER_ROLE)
-@transaction.atomic
+@atomic_post
 def account_toggle_active(request, pk):
     account = get_object_or_404(User, pk=pk)
     if request.method == "POST":
@@ -132,7 +131,7 @@ def role_list(request):
 
 @login_required
 @role_required(MANAGER_ROLE)
-@transaction.atomic
+@atomic_post
 def role_create(request):
     if request.method == "POST":
         form = RoleForm(request.POST)
@@ -148,7 +147,7 @@ def role_create(request):
 
 @login_required
 @role_required(MANAGER_ROLE)
-@transaction.atomic
+@atomic_post
 def role_update(request, pk):
     role = get_object_or_404(Role, pk=pk)
     if request.method == "POST":
