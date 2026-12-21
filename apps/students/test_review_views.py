@@ -11,6 +11,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.accounts.models import Role
+from apps.operations.models import AuditLog
 
 from .models import AcademicPeriod, ApplicationGuarantor, CheckStatus, DocumentType
 from .services import (
@@ -121,6 +122,27 @@ class StaffReviewViewsTests(TestCase):
         review.assert_called_once()
         self.assertRedirects(response, self.detail_url, fetch_redirect_response=False)
         self.assertIn("Document status updated.", message_texts(response))
+
+    def test_document_upload_and_review_record_actor_action_object_and_time(self):
+        uploaded = AuditLog.objects.get(
+            action="document_uploaded",
+            entity="students.document",
+            entity_id=self.document.pk,
+        )
+        self.assertEqual(uploaded.user, self.student.user)
+        self.assertIsNotNone(uploaded.created_at)
+
+        response = self.client.post(
+            self.document_url, {"status": CheckStatus.ACCEPTED}
+        )
+        self.assertRedirects(response, self.detail_url, fetch_redirect_response=False)
+        reviewed = AuditLog.objects.get(
+            action=f"document_{CheckStatus.ACCEPTED}",
+            entity="students.document",
+            entity_id=self.document.pk,
+        )
+        self.assertEqual(reviewed.user, self.officer)
+        self.assertIsNotNone(reviewed.created_at)
 
     # --- guarantor review ---
 

@@ -2,7 +2,7 @@
 
 Implements the contract agreed in docs/conventions.md:
 
-    generate_invoices(agreement, *, through_date) -> list[Invoice]
+    generate_invoices(agreement, *, through_date, actor) -> list[Invoice]
     allocate_payment(payment, invoice_amounts, *, actor) -> list[PaymentAllocation]
     outstanding_balance(student_or_agreement) -> Decimal
 
@@ -110,7 +110,7 @@ def billing_periods(agreement, *, through_date):
 
 
 @transaction.atomic
-def generate_invoices(agreement, *, through_date, actor=None):
+def generate_invoices(agreement, *, through_date, actor):
     """Create any missing invoices for the agreement up to ``through_date``.
 
     Returns only the invoices created by this call, so a repeat call returns an
@@ -151,7 +151,15 @@ def generate_invoices(agreement, *, through_date, actor=None):
         created.append(invoice)
 
     if created:
-        log_action(actor, "invoices_generated", agreement)
+        log_action(
+            actor,
+            "invoices_generated",
+            agreement,
+            details={
+                "actor": "user",
+                "invoice_ids": [invoice.pk for invoice in created],
+            },
+        )
     return created
 
 
@@ -297,7 +305,17 @@ def allocate_payment(payment, invoice_amounts, *, actor):
         raise ValidationError("One of the invoices no longer exists.")
 
     PaymentAllocation.objects.bulk_create(allocations)
-    log_action(actor, "payment_allocated", payment)
+    log_action(
+        actor,
+        "payment_allocated",
+        payment,
+        details={
+            "allocations": [
+                {"invoice_id": row.invoice_id, "amount": str(row.amount)}
+                for row in allocations
+            ]
+        },
+    )
     return allocations
 
 
@@ -403,7 +421,7 @@ def deduct_from_deposit(
         inspection_item=inspection_item,
         invoice=invoice,
     )
-    log_action(actor, "deposit_deducted", deposit)
+    log_action(actor, "deposit_deducted", deduction)
     return deduction
 
 

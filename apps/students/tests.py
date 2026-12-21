@@ -1,6 +1,7 @@
 
 import itertools
 from datetime import date
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -519,6 +520,26 @@ class ApplicationAndDocumentTests(TestCase):
             relationship="Father",
             email="tom@example.com",
         )
+
+    @patch("apps.students.services.default_storage.delete")
+    @patch(
+        "apps.students.services.default_storage.save",
+        return_value="documents/1/audit-failure.pdf",
+    )
+    @patch("apps.students.services.log_action", side_effect=RuntimeError("audit failed"))
+    def test_document_file_is_deleted_when_audit_write_fails(
+        self, _log_action, save_file, delete_file
+    ):
+        with self.assertRaisesRegex(RuntimeError, "audit failed"):
+            upload_document(
+                self.student,
+                uploaded_file=SimpleUploadedFile("identity.pdf", b"identity"),
+                doc_type=DocumentType.PASSPORT,
+            )
+
+        save_file.assert_called_once()
+        delete_file.assert_called_once_with("documents/1/audit-failure.pdf")
+        self.assertFalse(Document.objects.filter(student=self.student).exists())
 
     def test_submit_requires_at_least_one_choice(self):
         app = create_application(

@@ -11,12 +11,13 @@ Constraint violations are database-level, so each is wrapped in its own
 
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.db.models import ProtectedError
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -423,6 +424,13 @@ class StudentRequestTests(OperationsViewFixtureMixin, TestCase):
         self.assertEqual(created.student, self.student)
         self.assertTrue(created.request_number.startswith("MR-"))
         self.assertEqual(created.status, RequestStatus.NEW)
+        audit = AuditLog.objects.get(
+            action="maintenance_request_created",
+            entity="operations.maintenancerequest",
+            entity_id=created.pk,
+        )
+        self.assertEqual(audit.user, self.student.user)
+        self.assertIsNotNone(audit.created_at)
 
     def test_request_must_name_exactly_one_location(self):
         """Mitigation for finding O-01 while the database constraint is pending."""
@@ -762,6 +770,29 @@ class OperationsPermissionTests(OperationsViewFixtureMixin, TestCase):
         self.assertEqual(
             self.client.get(reverse("operations:complaint_list")).status_code, 403
         )
+
+    def test_operations_admin_roles_match_workflows_and_records_are_read_only(self):
+        request = RequestFactory().get("/admin/operations/")
+        maintenance_admin = admin.site._registry[MaintenanceRequest]
+        complaint_admin = admin.site._registry[Complaint]
+        audit_admin = admin.site._registry[AuditLog]
+        request.user = self.technician
+        self.assertTrue(maintenance_admin.has_module_permission(request))
+        self.assertFalse(complaint_admin.has_module_permission(request))
+        self.assertFalse(audit_admin.has_module_permission(request))
+        self.assertFalse(maintenance_admin.has_change_permission(request))
+        manager_role, _ = Role.objects.get_or_create(name="manager")
+        audit_manager = User.objects.create_user(
+            email="audit_manager@example.com",
+            password="StrongPass123!",
+            role=manager_role,
+        )
+        request.user = audit_manager
+        self.assertTrue(audit_admin.has_module_permission(request))
+        self.assertFalse(audit_admin.has_change_permission(request))
+        request.user = self.finance_officer
+        self.assertFalse(maintenance_admin.has_module_permission(request))
+        self.assertFalse(complaint_admin.has_module_permission(request))
 
     def test_finance_officers_have_no_access_to_operations(self):
         self.client.force_login(self.finance_officer)

@@ -376,6 +376,7 @@ def update_student_profile(student, *, user_data=None, profile_data=None):
     return student
 
 
+@transaction.atomic
 def create_guarantor(student, **data):
     cleaned = {field: data.get(field, "") for field in GUARANTOR_FIELDS}
     guarantor = Guarantor.objects.create(student=student, **cleaned)
@@ -383,6 +384,7 @@ def create_guarantor(student, **data):
     return guarantor
 
 
+@transaction.atomic
 def update_guarantor(guarantor, **data):
     changed_fields = []
     for field in GUARANTOR_FIELDS:
@@ -395,12 +397,14 @@ def update_guarantor(guarantor, **data):
     return guarantor
 
 
+@transaction.atomic
 def delete_guarantor(guarantor):
     user = guarantor.student.user
     log_action(user, "guarantor_deleted", guarantor)
     guarantor.delete()
 
 
+@transaction.atomic
 def create_application(student, **data):
     arrival_date = data["arrival_date"]
     end_date = data["end_date"]
@@ -420,6 +424,7 @@ def create_application(student, **data):
     return application
 
 
+@transaction.atomic
 def update_application(application, **data):
     if application.status not in EDITABLE_APPLICATION_STATUSES:
         raise ValidationError("Only draft or incomplete applications can be edited.")
@@ -439,6 +444,7 @@ def update_application(application, **data):
     return application
 
 
+@transaction.atomic
 def add_application_choice(application, *, choice_rank, type, residence=None, borough=""):
     if application.status not in EDITABLE_APPLICATION_STATUSES:
         raise ValidationError(
@@ -459,6 +465,7 @@ def add_application_choice(application, *, choice_rank, type, residence=None, bo
     return choice
 
 
+@transaction.atomic
 def remove_application_choice(choice):
     application = choice.application
     if application.status not in EDITABLE_APPLICATION_STATUSES:
@@ -469,6 +476,7 @@ def remove_application_choice(choice):
     choice.delete()
 
 
+@transaction.atomic
 def attach_guarantor_to_application(application, guarantor):
     if application.status not in EDITABLE_APPLICATION_STATUSES:
         raise ValidationError(
@@ -485,6 +493,7 @@ def attach_guarantor_to_application(application, guarantor):
     return link
 
 
+@transaction.atomic
 def upload_document(
     student, *, uploaded_file, doc_type, application=None, guarantor=None
 ):
@@ -512,15 +521,24 @@ def upload_document(
     _, ext = os.path.splitext(uploaded_file.name)
     safe_name = f"documents/{student.id}/{uuid.uuid4().hex}{ext.lower()}"
     stored_path = default_storage.save(safe_name, uploaded_file)
-    document = Document.objects.create(
-        student=student,
-        application=application,
-        guarantor=guarantor,
-        doc_type=doc_type,
-        file_path=stored_path,
-        status=CheckStatus.PENDING,
-    )
-    log_action(student.user, "document_uploaded", document)
+    try:
+        document = Document.objects.create(
+            student=student,
+            application=application,
+            guarantor=guarantor,
+            doc_type=doc_type,
+            file_path=stored_path,
+            status=CheckStatus.PENDING,
+        )
+        log_action(student.user, "document_uploaded", document)
+    except Exception:
+        # Storage is outside the database transaction; remove the file if the
+        # document row or its audit event fails so an orphan is not left behind.
+        try:
+            default_storage.delete(stored_path)
+        except Exception:
+            pass
+        raise
     return document
 
 

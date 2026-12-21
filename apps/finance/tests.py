@@ -11,13 +11,15 @@ Run on PostgreSQL, not SQLite, per docs/conventions.md.
 
 from datetime import date, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
 from django.db.models import ProtectedError
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -40,6 +42,7 @@ from apps.properties.models import (
     Floor,
     Residence,
 )
+from apps.operations.models import AuditLog
 from apps.students.services import register_student
 
 from .models import (
@@ -447,6 +450,29 @@ class InvoiceCrudTests(FinanceViewFixtureMixin, TestCase):
         )
         # Mitigation for F-01: never an empty string.
         self.assertTrue(invoice.invoice_number.startswith("INV-"))
+        audit = AuditLog.objects.get(
+            action="invoice_created",
+            entity="finance.invoice",
+            entity_id=invoice.pk,
+        )
+        self.assertEqual(audit.user, self.finance_officer)
+        self.assertIsNotNone(audit.created_at)
+
+    @patch("apps.finance.views.log_action", side_effect=RuntimeError("audit unavailable"))
+    def test_invoice_creation_rolls_back_when_audit_write_fails(self, _log_action):
+        self.login_finance()
+        with self.assertRaisesRegex(RuntimeError, "audit unavailable"):
+            self.client.post(
+                reverse("finance:invoice_create"),
+                {
+                    "agreement": self.agreement.pk,
+                    "invoice_number": "INV-AUDIT-FAIL",
+                    "period_start": "2026-09-15",
+                    "period_end": "2026-10-14",
+                    "due_date": "2026-09-15",
+                },
+            )
+        self.assertFalse(Invoice.objects.filter(invoice_number="INV-AUDIT-FAIL").exists())
 
     def test_due_date_before_period_start_is_rejected(self):
         self.login_finance()
@@ -959,6 +985,17 @@ class FinancePermissionTests(FinanceViewFixtureMixin, TestCase):
         self.assertEqual(
             self.client.get(reverse("finance:my_invoices")).status_code, 403
         )
+
+    def test_finance_admin_is_role_scoped_and_read_only(self):
+        invoice_admin = admin.site._registry[Invoice]
+        request = RequestFactory().get("/admin/finance/invoice/")
+        request.user = self.accommodation_officer
+        self.assertFalse(invoice_admin.has_module_permission(request))
+        request.user = self.finance_officer
+        self.assertTrue(invoice_admin.has_module_permission(request))
+        self.assertFalse(invoice_admin.has_add_permission(request))
+        self.assertFalse(invoice_admin.has_change_permission(request))
+        self.assertFalse(invoice_admin.has_delete_permission(request))
 
     def test_students_only_see_their_own_invoices(self):
         other = register_student(

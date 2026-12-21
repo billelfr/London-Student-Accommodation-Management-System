@@ -1,4 +1,4 @@
-﻿from decimal import Decimal
+from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -8,6 +8,7 @@ from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
+from apps.accounts.decorators import atomic_post
 from apps.accounts.permissions import role_required
 from apps.accounts.services import log_action
 from apps.students.services import get_or_create_student_profile
@@ -202,6 +203,7 @@ def invoice_detail(request, pk):
 
 @login_required
 @role_required(*FINANCE_ROLES)
+@atomic_post
 def invoice_create(request):
     if request.method == "POST":
         form = InvoiceForm(request.POST)
@@ -219,6 +221,7 @@ def invoice_create(request):
 
 @login_required
 @role_required(*FINANCE_ROLES)
+@atomic_post
 def invoice_edit(request, pk):
     invoice = get_object_or_404(Invoice, pk=pk)
     if not _invoice_is_editable(invoice):
@@ -243,6 +246,7 @@ def invoice_edit(request, pk):
 
 @login_required
 @role_required(*FINANCE_ROLES)
+@atomic_post
 def invoice_add_line(request, pk):
     invoice = get_object_or_404(Invoice, pk=pk)
     if request.method == "POST":
@@ -254,7 +258,7 @@ def invoice_add_line(request, pk):
                 line = form.save(commit=False)
                 line.invoice = invoice
                 line.save()
-                log_action(request.user, "invoice_line_added", invoice)
+                log_action(request.user, "invoice_line_added", line)
                 messages.success(request, "Line added.")
             else:
                 messages.error(request, "The line could not be added; check the values.")
@@ -263,6 +267,7 @@ def invoice_add_line(request, pk):
 
 @login_required
 @role_required(*FINANCE_ROLES)
+@atomic_post
 def invoice_remove_line(request, pk, line_pk):
     invoice = get_object_or_404(Invoice, pk=pk)
     if request.method == "POST":
@@ -271,13 +276,14 @@ def invoice_remove_line(request, pk, line_pk):
         else:
             line = get_object_or_404(InvoiceLine, pk=line_pk, invoice=invoice)
             line.delete()
-            log_action(request.user, "invoice_line_removed", invoice)
+            log_action(request.user, "invoice_line_removed", line)
             messages.success(request, "Line removed.")
     return redirect("finance:invoice_detail", pk=invoice.pk)
 
 
 @login_required
 @role_required(*FINANCE_ROLES)
+@atomic_post
 def invoice_issue(request, pk):
     invoice = get_object_or_404(Invoice, pk=pk)
     if request.method == "POST":
@@ -295,6 +301,7 @@ def invoice_issue(request, pk):
 
 @login_required
 @role_required(*FINANCE_ROLES)
+@atomic_post
 def invoice_cancel(request, pk):
     """Invoices are cancelled rather than deleted, so the history survives."""
     invoice = get_object_or_404(Invoice, pk=pk)
@@ -394,6 +401,7 @@ def payment_detail(request, pk):
 
 @login_required
 @role_required(*FINANCE_ROLES)
+@atomic_post
 def payment_create(request):
     if request.method == "POST":
         form = PaymentForm(request.POST)
@@ -559,6 +567,7 @@ def deposit_detail(request, pk):
 
 @login_required
 @role_required(*FINANCE_ROLES)
+@atomic_post
 def deposit_create(request):
     if request.method == "POST":
         form = DepositForm(request.POST)
@@ -576,6 +585,7 @@ def deposit_create(request):
 
 @login_required
 @role_required(*FINANCE_ROLES)
+@atomic_post
 def deposit_edit(request, pk):
     deposit = get_object_or_404(Deposit, pk=pk)
     if request.method == "POST":

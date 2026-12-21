@@ -59,7 +59,7 @@ Agreements are created only for confirmed bookings and use the shared `select_ra
 ### Finance (Firas; agreement input coordinated with Lead)
 
 ```python
-generate_invoices(agreement, *, through_date) -> list[Invoice]
+generate_invoices(agreement, *, through_date, actor) -> list[Invoice]
 allocate_payment(payment, invoice_amounts, *, actor) -> list[PaymentAllocation]
 outstanding_balance(student_or_agreement) -> Decimal
 ```
@@ -75,6 +75,14 @@ Firas owns request/work-order state and records; Younes owns the accommodation u
 ### Shared audit and notifications (Lead + module owners)
 
 Use `apps.accounts.services.log_action(user, action, obj)` for sensitive state changes and `notify(user, subject, body)` where student/staff notification is required. Module owners call these from transactional services after successful state changes. Audit failures must not silently leave a partial multi-row domain update; transaction behavior must be explicit and tested.
+
+The P4-04 endpoint/access and audit event matrix is in
+[security-audit-review.md](security-audit-review.md). An audit row must retain
+the real actor (or explicitly identify an automated system action), action
+name, affected object, and timestamp. Never substitute a related student as the
+actor when a staff/system caller did not pass one. State mutation and audit
+insert must commit or roll back together. Read authorization is required;
+read-access events are currently outside the audit contract.
 
 ## Branches, pull requests, and integration
 

@@ -144,7 +144,7 @@ def triage_maintenance_request(
     urgency=None,
     status=None,
     description=None,
-    actor=None,
+    actor,
     block_start_date=None,
 ) -> MaintenanceRequest:
     old_status = request_obj.status
@@ -187,7 +187,7 @@ def create_work_order(
     work_done="",
     duration_minutes=None,
     observations="",
-    actor=None,
+    actor,
 ) -> WorkOrder:
     _validate_work_order_assignment(technician, external_provider)
     if request_obj.status in TERMINAL_MAINTENANCE_STATUSES:
@@ -219,7 +219,7 @@ def create_work_order(
 def update_work_order(
     work_order: WorkOrder,
     *,
-    actor=None,
+    actor,
     **fields,
 ) -> WorkOrder:
     technician = fields.get("technician", work_order.technician)
@@ -267,7 +267,7 @@ def respond_to_complaint(
     *,
     status,
     response="",
-    actor=None,
+    actor,
 ) -> Complaint:
     old_status = complaint.status
     _validate_transition(old_status, status, COMPLAINT_TRANSITIONS, "complaint")
