@@ -1,8 +1,8 @@
 from django import forms
 
-from apps.students.models import Student
+from apps.students.models import Document, Student
 
-from .models import Inspection, InspectionItem, InspectionKind, ItemCondition
+from .models import Inspection, InspectionItem, InspectionKind, ItemCondition, RightToRentCheck
 
 
 class AgreementCreateForm(forms.Form):
@@ -42,3 +42,22 @@ class InspectionItemForm(forms.Form):
 
 class InspectionKindForm(forms.Form):
     kind = forms.ChoiceField(choices=InspectionKind.choices)
+
+
+class RightToRentCheckForm(forms.ModelForm):
+    class Meta:
+        model = RightToRentCheck
+        fields = ("student", "check_date", "method", "result", "evidence")
+        widgets = {"check_date": forms.DateInput(attrs={"type": "date"})}
+
+    def __init__(self, *args, agreement=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if agreement is not None:
+            occupant_ids = agreement.occupants.values_list("student_id", flat=True)
+            self.fields["student"].queryset = Student.objects.filter(
+                pk__in=occupant_ids
+            ).select_related("user")
+            self.fields["evidence"].queryset = Document.objects.filter(
+                student_id__in=occupant_ids
+            ).order_by("-uploaded_at")
+        self.fields["evidence"].required = False

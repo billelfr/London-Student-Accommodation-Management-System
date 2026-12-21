@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>Messages ({{ unread_count }} unread)</h1>
+
+  {% if inbox %}
+    <table>
+      <thead>
+        <tr><th>Subject</th><th>From</th><th>Sent</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for msg in inbox %}
+          <tr>
+            <td>
+              <a href="{% url 'operations:message_detail' msg.pk %}">
+                {% if not msg.read_at %}<strong>{% endif %}
+                {{ msg.subject|default:"(No subject)" }}
+                {% if not msg.read_at %}</strong>{% endif %}
+              </a>
+            </td>
+            <td>{% if msg.sender %}{{ msg.sender.email }}{% else %}System{% endif %}</td>
+            <td>{{ msg.sent_at }}</td>
+            <td>{% if msg.read_at %}Read{% else %}Unread{% endif %}</td>
+            <td>
+              {% if not msg.read_at %}
+                <form method="post" action="{% url 'operations:message_mark_read' msg.pk %}" style="display:inline">
+                  {% csrf_token %}
+                  <button type="submit">Mark read</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No messages yet.</p>
+  {% endif %}
+{% endblock %}

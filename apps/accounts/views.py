@@ -5,6 +5,7 @@ from django.contrib.auth.views import LoginView
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 
+from .dashboard import build_dashboard_context
 from .decorators import atomic_post
 from .forms import EmailAuthenticationForm, RoleForm, UserCreateForm, UserUpdateForm
 from .models import Role
@@ -29,7 +30,10 @@ class EmailLoginView(LoginView):
 
 
 def home(request):
-    return render(request, "accounts/home.html")
+    context = {}
+    if request.user.is_authenticated:
+        context.update(build_dashboard_context(request.user))
+    return render(request, "accounts/home.html", context)
 
 
 @login_required

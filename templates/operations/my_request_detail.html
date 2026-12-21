@@ -23,4 +23,22 @@
 
   <h2>What you reported</h2>
   <p>{{ request_obj.description|linebreaks }}</p>
+
+  {% if request_obj.student_confirmed is not None or request_obj.rating or request_obj.feedback %}
+    <h2>Your feedback</h2>
+    <table>
+      <tr><th>Confirmed resolved</th><td>{{ request_obj.student_confirmed|yesno:"Yes,No,-" }}</td></tr>
+      <tr><th>Rating</th><td>{{ request_obj.rating|default:"-" }}</td></tr>
+      <tr><th>Comments</th><td>{{ request_obj.feedback|default:"-" }}</td></tr>
+    </table>
+  {% endif %}
+
+  {% if can_give_feedback and feedback_form %}
+    <h2>Confirm resolution &amp; leave feedback</h2>
+    <form method="post" action="{% url 'operations:request_feedback' request_obj.pk %}">
+      {% csrf_token %}
+      {{ feedback_form.as_p }}
+      <button type="submit">Submit feedback</button>
+    </form>
+  {% endif %}
 {% endblock %}

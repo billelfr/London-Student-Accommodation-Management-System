@@ -6,11 +6,6 @@ from . import report_views, views
 app_name = "students"
 
 urlpatterns = [
-        path(
-        "staff/guarantor-checks/<int:pk>/review/",
-        views.staff_review_guarantor,
-        name="staff_review_guarantor",
-    ),
     path(
         "staff/reports/applications/",
         report_views.application_report,

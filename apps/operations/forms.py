@@ -168,3 +168,27 @@ class ComplaintResponseForm(forms.ModelForm):
                 "response", "Write a response before resolving or closing a complaint."
             )
         return cleaned_data
+
+
+class MaintenanceFeedbackForm(forms.ModelForm):
+    """Student confirmation and 1-5 rating once a maintenance request is resolved."""
+
+    student_confirmed = forms.TypedChoiceField(
+        choices=((True, "Yes, issue is resolved"), (False, "No, still not resolved")),
+        coerce=lambda value: str(value).lower() in ("true", "1", "yes"),
+        label="Confirm resolution",
+    )
+    rating = forms.IntegerField(min_value=1, max_value=5, required=False)
+
+    class Meta:
+        model = MaintenanceRequest
+        fields = ("student_confirmed", "rating", "feedback")
+        widgets = {"feedback": forms.Textarea(attrs={"rows": 3})}
+
+
+class ComplaintRatingForm(forms.ModelForm):
+    rating = forms.IntegerField(min_value=1, max_value=5, required=True)
+
+    class Meta:
+        model = Complaint
+        fields = ("rating",)

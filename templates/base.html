@@ -43,6 +43,7 @@
           <a href="{% url 'accounts:account_list' %}">Accounts</a>
           <a href="{% url 'accounts:role_list' %}">Roles</a>
         {% endif %}
+        <a href="{% url 'operations:message_list' %}">Messages</a>
         <span>{{ user.email }}</span>
         <form action="{% url 'logout' %}" method="post" style="display:inline">
           {% csrf_token %}

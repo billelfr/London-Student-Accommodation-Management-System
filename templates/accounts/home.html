@@ -2,4 +2,152 @@
 
 {% block content %}
   <h1>London Student Accommodation</h1>
+
+  {% if not user.is_authenticated %}
+    <p>Please <a href="{% url 'login' %}">log in</a> or <a href="{% url 'students:signup' %}">sign up as a student</a>.</p>
+  {% else %}
+    <p>Signed in as <strong>{{ user.email }}</strong>
+      {% if user.role %}({{ user.role.name }}){% elif user.is_superuser %}(superuser){% endif %}.
+    </p>
+
+    {% if officer_kpis %}
+      <section>
+        <h2>Applications &amp; Bookings Overview</h2>
+        <ul>
+          <li>New applications (submitted): <strong>{{ officer_kpis.new_applications }}</strong></li>
+          <li>Incomplete files: <strong>{{ officer_kpis.incomplete_files }}</strong></li>
+          <li>Awaiting decision (under review): <strong>{{ officer_kpis.awaiting_decision }}</strong></li>
+          <li>Bookings awaiting confirmation (offered): <strong>{{ officer_kpis.bookings_to_confirm }}</strong></li>
+        </ul>
+      </section>
+    {% endif %}
+
+    {% if residence_kpis %}
+      <section>
+        <h2>Residence &amp; Maintenance Overview</h2>
+        <ul>
+          <li>Occupied rooms: <strong>{{ residence_kpis.occupied_rooms }}</strong></li>
+          <li>Available rooms: <strong>{{ residence_kpis.available_rooms }}</strong></li>
+          <li>Unavailable / maintenance rooms: <strong>{{ residence_kpis.unavailable_rooms }}</strong></li>
+          <li>Scheduled arrivals (next 7 days): <strong>{{ residence_kpis.scheduled_arrivals }}</strong></li>
+          <li>Scheduled departures (next 7 days): <strong>{{ residence_kpis.scheduled_departures }}</strong></li>
+          <li>Open maintenance incidents: <strong>{{ residence_kpis.open_incidents }}</strong></li>
+          <li>Overdue maintenance jobs: <strong>{{ residence_kpis.overdue_maintenance }}</strong></li>
+          <li>Open complaints: <strong>{{ residence_kpis.open_complaints }}</strong></li>
+        </ul>
+      </section>
+    {% endif %}
+
+    {% if finance_kpis %}
+      <section>
+        <h2>Finance Overview</h2>
+        <ul>
+          <li>Upcoming due invoices (14 days): <strong>{{ finance_kpis.upcoming_due_count }}</strong></li>
+          <li>Payments received this month: <strong>{{ finance_kpis.payments_received_count }}</strong> ({{ finance_kpis.payments_received_total }})</li>
+          <li>Unpaid issued invoices: <strong>{{ finance_kpis.unpaid_invoices_count }}</strong></li>
+          <li>Overdue invoices: <strong>{{ finance_kpis.overdue_invoices_count }}</strong></li>
+          <li>Total outstanding balance: <strong>{{ finance_kpis.total_outstanding_balance }}</strong></li>
+        </ul>
+      </section>
+    {% endif %}
+
+    {% if student_kpis %}
+      <section>
+        <h2>My Accommodation Summary</h2>
+        <ul>
+          <li>Latest application:
+            {% if student_kpis.latest_application %}
+              <a href="{% url 'students:application_detail' student_kpis.latest_application.pk %}">
+                {{ student_kpis.latest_application.get_status_display }}
+              </a>
+            {% else %}
+              None yet (<a href="{% url 'students:application_create' %}">start one</a>)
+            {% endif %}
+          </li>
+          <li>Active / offered booking:
+            {% if student_kpis.active_booking %}
+              <a href="{% url 'bookings:booking_detail' student_kpis.active_booking.pk %}">
+                {{ student_kpis.active_booking.accommodation }} — {{ student_kpis.active_booking.get_status_display }}
+              </a>
+            {% else %}
+              None
+            {% endif %}
+          </li>
+          <li>Outstanding balance: <strong>{{ student_kpis.student_balance }}</strong></li>
+          <li>Ongoing maintenance requests: <strong>{{ student_kpis.ongoing_requests_count }}</strong></li>
+        </ul>
+        {% if student_kpis.upcoming_invoices %}
+          <h3>Upcoming Due Invoices</h3>
+          <ul>
+            {% for item in student_kpis.upcoming_invoices %}
+              <li>{{ item.invoice.invoice_number }} — due {{ item.invoice.due_date }} (balance: {{ item.balance }})</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </section>
+    {% endif %}
+
+    <section>
+      <h2>Quick Access (Favourites)</h2>
+      {% if favourites %}
+        <ul>
+          {% for fav in favourites %}
+            <li>
+              <a href="{% url fav.url_name %}">{{ fav.label }}</a>
+              <form method="post" action="{% url 'operations:favourite_move' fav.feature_key %}" style="display:inline">
+                {% csrf_token %}
+                <input type="hidden" name="direction" value="up">
+                <button type="submit">↑</button>
+              </form>
+              <form method="post" action="{% url 'operations:favourite_move' fav.feature_key %}" style="display:inline">
+                {% csrf_token %}
+                <input type="hidden" name="direction" value="down">
+                <button type="submit">↓</button>
+              </form>
+              <form method="post" action="{% url 'operations:favourite_remove' fav.feature_key %}" style="display:inline">
+                {% csrf_token %}
+                <button type="submit">Remove</button>
+              </form>
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p>No shortcuts pinned yet.</p>
+      {% endif %}
+
+      {% if available_to_add %}
+        <form method="post" action="{% url 'operations:favourite_add' %}">
+          {% csrf_token %}
+          <label for="feature_key">Add shortcut:</label>
+          <select name="feature_key" id="feature_key">
+            {% for opt in available_to_add %}
+              <option value="{{ opt.feature_key }}">{{ opt.label }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit">Pin</button>
+        </form>
+      {% endif %}
+    </section>
+
+    <section>
+      <h2>Recent Messages ({{ unread_messages_count }} unread)</h2>
+      {% if recent_messages %}
+        <ul>
+          {% for msg in recent_messages %}
+            <li>
+              <a href="{% url 'operations:message_detail' msg.pk %}">
+                {% if not msg.read_at %}<strong>{% endif %}
+                {{ msg.subject|default:"(No subject)" }}
+                {% if not msg.read_at %}</strong>{% endif %}
+              </a>
+              — {{ msg.sent_at }}
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p>No messages yet.</p>
+      {% endif %}
+      <p><a href="{% url 'operations:message_list' %}">View all messages</a></p>
+    </section>
+  {% endif %}
 {% endblock %}

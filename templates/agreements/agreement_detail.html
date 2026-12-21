@@ -19,6 +19,17 @@
   {% if is_staff and agreement.status != "active" and agreement.status != "cancelled" and agreement.status != "completed" %}
     <form method="post" action="{% url 'agreements:cancel' agreement.pk %}">{% csrf_token %}<button type="submit">Cancel version</button></form>
   {% endif %}
+  <h2>Right to Rent checks</h2>
+  <ul>
+    {% for check in right_to_rent_checks %}
+      <li>{{ check.student.user.get_full_name|default:check.student.user.email }} — {{ check.check_date }} ({{ check.method|default:"-" }}: {{ check.result|default:"-" }})</li>
+    {% empty %}
+      <li>No Right to Rent checks recorded.</li>
+    {% endfor %}
+  </ul>
+  {% if is_staff %}
+    <p><a href="{% url 'agreements:right_to_rent_create' agreement.pk %}">Record Right to Rent check</a></p>
+  {% endif %}
   <h2>Inspections</h2>
   <ul>{% for inspection in inspections %}<li>{{ inspection.get_kind_display }} — {{ inspection.inspected_at }} ({{ inspection.items.count }} items)</li>{% empty %}<li>No inspections recorded.</li>{% endfor %}</ul>
   <p><a href="{% url 'agreements:booking_agreements' agreement.booking_id %}">All booking versions</a></p>
