@@ -441,7 +441,9 @@ class FinanceReportTests(FinanceViewFixtureMixin, TestCase):
         payment = self.make_payment(amount=Decimal("120.00"))
         PaymentAllocation.objects.create(payment=payment, invoice=paid, amount="100.00")
         PaymentAllocation.objects.create(payment=payment, invoice=unpaid, amount="20.00")
-        cancelled_payment = self.make_payment(amount=Decimal("50.00"))
+        cancelled_payment = self.make_payment(
+            amount=Decimal("50.00"), receipt_number="RCP-REPORT-CANCELLED"
+        )
         cancelled_payment.cancelled_at = timezone.now()
         cancelled_payment.save(update_fields=["cancelled_at"])
         PaymentAllocation.objects.create(
