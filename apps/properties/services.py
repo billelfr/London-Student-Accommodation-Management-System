@@ -34,20 +34,25 @@ def _validate_stay_dates(start_date, end_date):
         raise ValidationError("End date must be after start date.")
 
 
-def is_available(accommodation, start_date, end_date, *, exclude_booking_id=None) -> bool:
-    """Return True if accommodation has no blocking booking or unavailability in [start_date, end_date).
+def available_accommodation_ids(
+    accommodations, start_date, end_date, *, exclude_booking_id=None
+):
+    """Return available room IDs using a fixed set of queries for any room count.
 
-    Read-only: expired offers are ignored without modifying booking state.
+    ``accommodations`` is a queryset defining the report's residence/type scope.
+    Booking and unavailability rules match :func:`is_available`.
     """
     _validate_stay_dates(start_date, end_date)
-    if accommodation.available_from and start_date < accommodation.available_from:
-        return False
-    if accommodation.status in (UnitStatus.MAINTENANCE, UnitStatus.UNAVAILABLE):
-        return False
-    now = timezone.now()
+    candidates = accommodations.exclude(
+        status__in=(UnitStatus.MAINTENANCE, UnitStatus.UNAVAILABLE)
+    ).filter(Q(available_from__isnull=True) | Q(available_from__lte=start_date))
+    candidate_ids = set(candidates.values_list("pk", flat=True))
+    if not candidate_ids:
+        return set()
 
+    now = timezone.now()
     blocking_bookings = Booking.objects.filter(
-        accommodation=accommodation,
+        accommodation_id__in=candidate_ids,
         start_date__lt=end_date,
         end_date__gt=start_date,
     ).filter(
@@ -63,9 +68,7 @@ def is_available(accommodation, start_date, end_date, *, exclude_booking_id=None
     )
     if exclude_booking_id is not None:
         blocking_bookings = blocking_bookings.exclude(pk=exclude_booking_id)
-
-    if blocking_bookings.exists():
-        return False
+    booked_ids = set(blocking_bookings.values_list("accommodation_id", flat=True))
 
     active_maintenance_statuses = (
         RequestStatus.NEW,
@@ -75,7 +78,7 @@ def is_available(accommodation, start_date, end_date, *, exclude_booking_id=None
         RequestStatus.WAITING,
     )
     blocking_unavailabilities = Unavailability.objects.filter(
-        accommodation=accommodation,
+        accommodation_id__in=candidate_ids,
         start_date__lt=end_date,
     ).filter(Q(end_date__isnull=True) | Q(end_date__gt=start_date))
     # Manually recorded unavailability has no request and remains active until
@@ -86,7 +89,24 @@ def is_available(accommodation, start_date, end_date, *, exclude_booking_id=None
         Q(request__isnull=True) | Q(request__status__in=active_maintenance_statuses)
     )
 
-    return not blocking_unavailabilities.exists()
+    unavailable_ids = set(
+        blocking_unavailabilities.values_list("accommodation_id", flat=True)
+    )
+    return candidate_ids - booked_ids - unavailable_ids
+
+
+def is_available(accommodation, start_date, end_date, *, exclude_booking_id=None) -> bool:
+    """Return True if accommodation has no blocker during ``[start_date, end_date)``.
+
+    Read-only: expired offers are ignored without modifying booking state.
+    """
+    available_ids = available_accommodation_ids(
+        Accommodation.objects.filter(pk=accommodation.pk),
+        start_date,
+        end_date,
+        exclude_booking_id=exclude_booking_id,
+    )
+    return accommodation.pk in available_ids
 
 
 def select_rate(accommodation, start_date, end_date, *, academic_period=None) -> Rate | None:

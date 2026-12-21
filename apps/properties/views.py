@@ -1,7 +1,8 @@
+from datetime import date, timedelta
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from datetime import date, timedelta
 
 from django.db.models import Avg, Count, Max, Min, Q
 from django.shortcuts import get_object_or_404, redirect, render
@@ -26,12 +27,12 @@ from .models import (
     UnitStatus,
 )
 from .services import (
+    available_accommodation_ids,
     change_accommodation_status,
     create_accommodation,
     create_rate,
     create_residence,
     create_unavailability,
-    is_available,
     update_accommodation,
     update_residence,
 )
@@ -63,7 +64,7 @@ def property_report(request):
     if type_id.isdigit():
         accommodations = accommodations.filter(type_id=int(type_id))
 
-    accommodation_list = list(accommodations)
+    inventory_count = accommodations.count()
     inventory_status_counts = (
         accommodations.values("status")
         .annotate(count=Count("pk"))
@@ -75,20 +76,21 @@ def property_report(request):
         for row in inventory_status_counts
     ]
 
-    occupied_accommodation_ids = set(
+    occupied_count = (
         Booking.objects.filter(
+            accommodation__in=accommodations,
             status=BookingStatus.CONFIRMED,
             start_date__lte=as_of,
             end_date__gt=as_of,
-        ).values_list("accommodation_id", flat=True)
+        )
+        .values("accommodation_id")
+        .distinct()
+        .count()
     )
-    occupied_count = sum(
-        accommodation.pk in occupied_accommodation_ids
-        for accommodation in accommodation_list
-    )
-    available_count = sum(
-        is_available(accommodation, as_of, as_of + timedelta(days=1))
-        for accommodation in accommodation_list
+    available_count = len(
+        available_accommodation_ids(
+            accommodations, as_of, as_of + timedelta(days=1)
+        )
     )
 
     active_rates = Rate.objects.select_related(
@@ -108,7 +110,9 @@ def property_report(request):
         average=Avg("amount"),
         maximum=Max("amount"),
     )
-    inventory_count = len(accommodation_list)
+    neither_available_nor_occupied_count = (
+        inventory_count - available_count - occupied_count
+    )
 
     return render(
         request,
@@ -125,6 +129,7 @@ def property_report(request):
             "inventory_by_status": inventory_by_status,
             "available_count": available_count,
             "occupied_count": occupied_count,
+            "neither_available_nor_occupied_count": neither_available_nor_occupied_count,
             "rate_summary": rate_summary,
             "active_rates": active_rates,
         },

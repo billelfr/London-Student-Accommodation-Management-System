@@ -32,7 +32,10 @@
     <dd>{{ available_count }}</dd>
     <dt>Occupied by confirmed bookings</dt>
     <dd>{{ occupied_count }}</dd>
+    <dt>Neither available nor occupied</dt>
+    <dd>{{ neither_available_nor_occupied_count }}</dd>
   </dl>
+  <p>These categories reconcile to total inventory. The residual includes offered rooms, maintenance or other unavailability, and rooms whose availability date has not started.</p>
   {% if inventory_by_status %}
     <table>
       <thead><tr><th>Status</th><th>Units</th></tr></thead>
