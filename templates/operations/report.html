@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Operations report</h1>
+<p>Updated {{ now|date:"DATETIME_FORMAT" }}</p>
+
+<section aria-labelledby="maintenance-summary">
+  <h2 id="maintenance-summary">Maintenance requests</h2>
+  <p>{{ requests.open_count }} open; {{ requests.overdue_count }} overdue by category response target; {{ requests.unassigned_count }} without a work order.</p>
+  <h3>Open requests by status</h3>
+  <ul>{% for row in requests.by_status %}<li>{{ row.status|title }}: {{ row.count }}</li>{% empty %}<li>No open requests.</li>{% endfor %}</ul>
+  <h3>Open requests by urgency</h3>
+  <ul>{% for row in requests.by_urgency %}<li>{{ row.urgency|title }}: {{ row.count }}</li>{% empty %}<li>No open requests.</li>{% endfor %}</ul>
+  <h3>Overdue requests</h3>
+  <ul>{% for item in overdue_requests %}<li><a href="{% url 'operations:request_detail' item.pk %}">{{ item.request_number }}</a> — {{ item.category.name }}, deadline {{ item.deadline|date:"SHORT_DATETIME_FORMAT" }}</li>{% empty %}<li>No overdue requests.</li>{% endfor %}</ul>
+</section>
+
+<section aria-labelledby="work-order-summary">
+  <h2 id="work-order-summary">Work orders</h2>
+  <p>{{ work_orders.open_count }} unfinished work orders on open requests; {{ work_orders.overdue_count }} scheduled in the past.</p>
+  <ul>{% for item in work_orders.overdue %}<li><a href="{% url 'operations:request_detail' item.request_id %}">{{ item.request.request_number }}</a> — scheduled {{ item.scheduled_at|date:"SHORT_DATETIME_FORMAT" }}</li>{% empty %}<li>No overdue scheduled work orders.</li>{% endfor %}</ul>
+</section>
+
+{% if complaints %}
+<section aria-labelledby="complaint-summary">
+  <h2 id="complaint-summary">Complaints</h2>
+  <p>{{ complaints.total_count }} total; {{ complaints.open_count }} open.</p>
+  <h3>By status</h3>
+  <ul>{% for row in complaints.by_status %}<li>{{ row.status|title }}: {{ row.count }}</li>{% empty %}<li>No complaints.</li>{% endfor %}</ul>
+  <h3>Open complaints by type</h3>
+  <ul>{% for row in complaints.by_type %}<li>{{ row.type__name }}: {{ row.count }}</li>{% empty %}<li>No open complaints.</li>{% endfor %}</ul>
+  <h3>Oldest open complaints</h3>
+  <ul>{% for item in complaints.oldest_open %}<li><a href="{% url 'operations:complaint_detail' item.pk %}">{{ item.description|truncatechars:60 }}</a> — {{ item.created_at|date:"SHORT_DATE_FORMAT" }}</li>{% empty %}<li>No open complaints.</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

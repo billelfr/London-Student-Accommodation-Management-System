@@ -1,16 +1,7 @@
-from datetime import timedelta
-
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db.models import (
-    DateTimeField,
-    DurationField,
-    ExpressionWrapper,
-    F,
-    Q,
-    Value,
-)
+from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
@@ -36,6 +27,7 @@ from .models import (
     UrgencyLevel,
     WorkOrder,
 )
+from .reporting import OPEN_STATUSES, operations_report, requests_with_deadline
 from .services import (
     create_work_order,
     respond_to_complaint,
@@ -49,32 +41,14 @@ from .services import (
 MAINTENANCE_ROLES = ("maintenance", "residence_manager", "manager")
 COMPLAINT_ROLES = ("residence_manager", "manager")
 
-OPEN_STATUSES = (
-    RequestStatus.NEW,
-    RequestStatus.TO_ASSESS,
-    RequestStatus.SCHEDULED,
-    RequestStatus.IN_PROGRESS,
-    RequestStatus.WAITING,
-)
 
-
-def requests_with_deadline():
-    """Annotates each request with the target-hours deadline from its category.
-
-    `IncidentCategory.target_hours` is the only service-level input in the schema
-    (finding O-06), so "overdue" means an open request past created_at + target_hours.
-    """
-    target = ExpressionWrapper(
-        F("category__target_hours")
-        * Value(timedelta(hours=1), output_field=DurationField()),
-        output_field=DurationField(),
-    )
-    return MaintenanceRequest.objects.annotate(
-        deadline=ExpressionWrapper(
-            F("created_at") + target, output_field=DateTimeField()
-        )
-    )
-
+@login_required
+@role_required(*MAINTENANCE_ROLES)
+def report(request):
+    role_name = getattr(getattr(request.user, "role", None), "name", None)
+    include_complaints = request.user.is_superuser or role_name in COMPLAINT_ROLES
+    context = operations_report(include_complaints=include_complaints)
+    return render(request, "operations/report.html", context)
 
 # --------------------------------------------------------------------------- #
 # Maintenance requests — student

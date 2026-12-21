@@ -30,9 +30,11 @@
           <a href="{% url 'finance:invoice_list' %}">Finance</a>
           <a href="{% url 'finance:payment_list' %}">Payments</a>
           <a href="{% url 'finance:deposit_list' %}">Deposits</a>
+          <a href="{% url 'finance:report' %}">Finance report</a>
         {% endif %}
         {% if user.is_superuser or user.role and user.role.name == 'maintenance' or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
           <a href="{% url 'operations:request_list' %}">Maintenance</a>
+          <a href="{% url 'operations:report' %}">Operations report</a>
         {% endif %}
         {% if user.is_superuser or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
           <a href="{% url 'operations:complaint_list' %}">Complaints</a>

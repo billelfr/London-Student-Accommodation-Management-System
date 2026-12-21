@@ -6,6 +6,7 @@ from . import views
 app_name = "operations"
 
 urlpatterns = [
+    path("reports/", views.report, name="report"),
     path("maintenance/", views.request_list, name="request_list"),
     path("maintenance/<int:pk>/", views.request_detail, name="request_detail"),
     path("maintenance/<int:pk>/triage/", views.request_triage, name="request_triage"),

@@ -670,6 +670,51 @@ class RequestFilterTests(OperationsViewFixtureMixin, TestCase):
         self.assertNotContains(self.client.get(self.url, {"q": "zzz"}), "MR-FINDME")
 
 
+class OperationsReportTests(OperationsViewFixtureMixin, TestCase):
+    def test_report_summarizes_overdue_requests_work_orders_and_complaints(self):
+        stale = self.make_request(request_number="MR-REPORT-STALE")
+        MaintenanceRequest.objects.filter(pk=stale.pk).update(
+            created_at=timezone.now() - timedelta(days=4)
+        )
+        fresh = self.make_request(request_number="MR-REPORT-FRESH")
+        WorkOrder.objects.create(
+            request=stale,
+            technician=self.technician,
+            scheduled_at=timezone.now() - timedelta(days=1),
+        )
+        self.make_complaint()
+        closed = self.make_complaint(description="Resolved issue")
+        closed.status = RequestStatus.CLOSED
+        closed.save(update_fields=["status"])
+
+        self.client.force_login(self.manager)
+        response = self.client.get(reverse("operations:report"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["requests"]["open_count"], 2)
+        self.assertEqual(response.context["requests"]["overdue_count"], 1)
+        self.assertEqual(response.context["work_orders"]["open_count"], 1)
+        self.assertEqual(response.context["work_orders"]["overdue_count"], 1)
+        self.assertEqual(response.context["complaints"]["total_count"], 2)
+        self.assertEqual(response.context["complaints"]["open_count"], 1)
+        self.assertContains(response, "MR-REPORT-STALE")
+        self.assertNotContains(response, "MR-REPORT-FRESH")
+        self.assertContains(response, "Corridor noise after midnight")
+        self.assertTrue(fresh.pk)
+
+    def test_technician_gets_maintenance_data_without_complaint_data(self):
+        self.make_complaint()
+        self.client.force_login(self.technician)
+        response = self.client.get(reverse("operations:report"))
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["complaints"])
+        self.assertNotContains(response, "Complaints")
+
+    def test_finance_staff_cannot_access_operations_report(self):
+        self.client.force_login(self.finance_officer)
+        response = self.client.get(reverse("operations:report"))
+        self.assertEqual(response.status_code, 403)
+
+
 class ComplaintViewTests(OperationsViewFixtureMixin, TestCase):
     def test_student_raises_a_complaint(self):
         self.client.force_login(self.student.user)

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Finance report</h1>
+<form method="get">
+  <label for="as-of">As of</label>
+  <input id="as-of" type="date" name="as_of" value="{{ as_of_text }}">
+  <button type="submit">Apply date</button>
+  <a href="{% url 'finance:report' %}">Clear</a>
+</form>
+{% if invalid_as_of %}
+  <p>Invalid date; showing {{ as_of }} instead.</p>
+{% else %}
+  <p>As of {{ as_of }}</p>
+{% endif %}
+<p>The overdue and due-date totals use this date. Payment and deposit totals are ledger totals and are not date-filtered.</p>
+
+<section aria-labelledby="invoice-summary">
+  <h2 id="invoice-summary">Invoices and balances</h2>
+  <p>{{ invoices.invoice_count }} active invoices; billed {{ invoices.billed|floatformat:2 }}; outstanding {{ invoices.outstanding|floatformat:2 }}.</p>
+  <p>{{ invoices.overdue_count }} overdue invoices; overdue balance {{ invoices.overdue_balance|floatformat:2 }}.</p>
+  <h3>Largest student balances</h3>
+  <table>
+    <thead><tr><th>Student</th><th>Email</th><th>Balance</th></tr></thead>
+    <tbody>{% for row in student_balances %}
+      <tr><td>{{ row.agreement__booking__student__user__first_name }} {{ row.agreement__booking__student__user__last_name }}</td><td>{{ row.agreement__booking__student__user__email }}</td><td>{{ row.balance|floatformat:2 }}</td></tr>
+    {% empty %}<tr><td colspan="3">No outstanding balances.</td></tr>{% endfor %}</tbody>
+  </table>
+  <h3>Overdue invoices</h3>
+  <ul>{% for invoice in overdue_invoices %}<li><a href="{% url 'finance:invoice_detail' invoice.pk %}">{{ invoice.invoice_number }}</a> — due {{ invoice.due_date }}, balance {{ invoice.balance|floatformat:2 }}</li>
+    {% empty %}<li>No overdue invoices.</li>{% endfor %}</ul>
+</section>
+
+<section aria-labelledby="payment-summary">
+  <h2 id="payment-summary">Payments</h2>
+  <p>{{ payments.payment_count }} active payments; received {{ payments.received|floatformat:2 }}; allocated {{ payments.allocated|floatformat:2 }}; unapplied {{ payments.unapplied|floatformat:2 }}. Cancelled payments: {{ payments.cancelled_count }}.</p>
+  <ul>{% for payment in recent_payments %}<li><a href="{% url 'finance:payment_detail' payment.pk %}">{{ payment.reference }}</a> — {{ payment.student.user.get_full_name|default:payment.student.user.email }}, {{ payment.amount|floatformat:2 }}, {{ payment.paid_on }}</li>
+    {% empty %}<li>No payments recorded.</li>{% endfor %}</ul>
+</section>
+
+<section aria-labelledby="deposit-summary">
+  <h2 id="deposit-summary">Deposits</h2>
+  <p>{{ deposits.deposit_count }} deposits; required {{ deposits.required|floatformat:2 }}; received {{ deposits.received|floatformat:2 }}; deducted {{ deposits.deducted|floatformat:2 }}; refunded {{ deposits.refunded|floatformat:2 }}; currently held {{ deposits.held|floatformat:2 }}.</p>
+  <p>Awaiting receipt: {{ deposits.awaiting_count }} ({{ deposits.awaiting_amount|floatformat:2 }}); held: {{ deposits.held_count }}; refunded: {{ deposits.refunded_count }}.</p>
+</section>
+{% endblock %}
