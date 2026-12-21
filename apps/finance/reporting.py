@@ -98,27 +98,26 @@ def finance_report(*, as_of=None):
         cancelled_at__isnull=False
     ).count()
 
-    deductions = DepositDeduction.objects.filter(deposit_id=OuterRef("pk"))
-    deposits = Deposit.objects.annotate(
-        deducted=_sum_subquery(deductions, "deposit_id")
-    ).annotate(
-        held=Coalesce(F("amount_received"), ZERO, output_field=MONEY)
-        - F("deducted")
-        - Coalesce(F("amount_refunded"), ZERO, output_field=MONEY)
-    )
+    deposits = Deposit.objects.all()
     deposit_totals = deposits.aggregate(
         deposit_count=Count("pk"),
         required=Coalesce(Sum("amount_required"), ZERO, output_field=MONEY),
         received=Coalesce(Sum("amount_received"), ZERO, output_field=MONEY),
-        deducted=Coalesce(Sum("deducted"), ZERO, output_field=MONEY),
         refunded=Coalesce(Sum("amount_refunded"), ZERO, output_field=MONEY),
-        held=Coalesce(Sum("held"), ZERO, output_field=MONEY),
         awaiting_count=Count("pk", filter=Q(amount_received__isnull=True)),
         held_count=Count(
             "pk",
             filter=Q(amount_received__isnull=False, amount_refunded__isnull=True),
         ),
         refunded_count=Count("pk", filter=Q(amount_refunded__isnull=False)),
+    )
+    deposit_totals["deducted"] = DepositDeduction.objects.aggregate(
+        total=Coalesce(Sum("amount"), ZERO, output_field=MONEY)
+    )["total"]
+    deposit_totals["held"] = (
+        deposit_totals["received"]
+        - deposit_totals["deducted"]
+        - deposit_totals["refunded"]
     )
     deposit_totals["awaiting_amount"] = deposits.filter(
         amount_received__isnull=True
