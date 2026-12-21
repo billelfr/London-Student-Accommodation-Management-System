@@ -1,7 +1,18 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Finance report</h1>
-<p>As of {{ as_of }}</p>
+<form method="get">
+  <label for="as-of">As of</label>
+  <input id="as-of" type="date" name="as_of" value="{{ as_of_text }}">
+  <button type="submit">Apply date</button>
+  <a href="{% url 'finance:report' %}">Clear</a>
+</form>
+{% if invalid_as_of %}
+  <p>Invalid date; showing {{ as_of }} instead.</p>
+{% else %}
+  <p>As of {{ as_of }}</p>
+{% endif %}
+<p>The overdue and due-date totals use this date. Payment and deposit totals are ledger totals and are not date-filtered.</p>
 
 <section aria-labelledby="invoice-summary">
   <h2 id="invoice-summary">Invoices and balances</h2>

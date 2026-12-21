@@ -435,6 +435,10 @@ class FinanceReportTests(FinanceViewFixtureMixin, TestCase):
     def test_report_reconciles_invoice_payment_and_deposit_totals(self):
         unpaid = self.invoice_with_line("300.00", due_date=date(2026, 1, 1))
         paid = self.invoice_with_line("100.00", due_date=date(2026, 1, 1))
+        unpaid.issued_at = timezone.now()
+        unpaid.save(update_fields=["issued_at"])
+        paid.issued_at = timezone.now()
+        paid.save(update_fields=["issued_at"])
         cancelled = self.invoice_with_line(
             "900.00", due_date=date(2026, 1, 1), is_cancelled=True
         )
@@ -471,6 +475,42 @@ class FinanceReportTests(FinanceViewFixtureMixin, TestCase):
         self.assertEqual(response.context["payments"]["allocated"], Decimal("120.00"))
         self.assertEqual(response.context["payments"]["unapplied"], Decimal("0.00"))
         self.assertEqual(response.context["deposits"]["held"], Decimal("150.00"))
+
+    def test_draft_invoices_are_not_billed_or_overdue(self):
+        draft = self.invoice_with_line("500.00", due_date=date(2020, 1, 1))
+        issued = self.invoice_with_line("300.00", due_date=date(2020, 1, 1))
+        issued.issued_at = timezone.now()
+        issued.save(update_fields=["issued_at"])
+
+        self.login_finance()
+        response = self.client.get(
+            reverse("finance:report"),
+            {"as_of": "2026-12-21"},
+        )
+
+        self.assertIsNone(draft.issued_at)
+        self.assertEqual(response.context["invoices"]["invoice_count"], 1)
+        self.assertEqual(response.context["invoices"]["billed"], Decimal("300.00"))
+        self.assertEqual(response.context["invoices"]["overdue_count"], 1)
+
+    def test_report_as_of_date_is_used_for_overdue_totals(self):
+        invoice = self.invoice_with_line("500.00", due_date=date(2026, 12, 15))
+        invoice.issued_at = timezone.now()
+        invoice.save(update_fields=["issued_at"])
+
+        self.login_finance()
+        before_due = self.client.get(
+            reverse("finance:report"),
+            {"as_of": "2026-12-14"},
+        )
+        after_due = self.client.get(
+            reverse("finance:report"),
+            {"as_of": "2026-12-16"},
+        )
+
+        self.assertEqual(before_due.context["invoices"]["overdue_count"], 0)
+        self.assertEqual(after_due.context["invoices"]["overdue_count"], 1)
+        self.assertContains(after_due, "2026-12-16")
 
     def test_finance_report_is_hidden_from_non_finance_staff(self):
         self.client.force_login(self.accommodation_officer)

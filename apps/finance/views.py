@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 from django.contrib import messages
@@ -48,7 +49,16 @@ FINANCE_ROLES = ("finance", "manager")
 @login_required
 @role_required(*FINANCE_ROLES)
 def report(request):
-    return render(request, "finance/report.html", finance_report())
+    as_of_text = request.GET.get("as_of", "").strip()
+    try:
+        as_of = date.fromisoformat(as_of_text) if as_of_text else timezone.localdate()
+    except ValueError:
+        as_of = timezone.localdate()
+
+    context = finance_report(as_of=as_of)
+    context["as_of_text"] = as_of.isoformat()
+    context["invalid_as_of"] = bool(as_of_text and as_of_text != as_of.isoformat())
+    return render(request, "finance/report.html", context)
 
 MONEY = DecimalField(max_digits=12, decimal_places=2)
 ZERO = Value(Decimal("0.00"), output_field=MONEY)
@@ -110,7 +120,10 @@ def invoice_list(request):
         )
     elif state == "overdue":
         invoices = invoices.filter(
-            is_cancelled=False, balance__gt=0, due_date__lt=today
+            is_cancelled=False,
+            issued_at__isnull=False,
+            balance__gt=0,
+            due_date__lt=today,
         )
 
     totals = invoices.aggregate(

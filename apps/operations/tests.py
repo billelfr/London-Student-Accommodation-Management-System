@@ -698,6 +698,7 @@ class OperationsReportTests(OperationsViewFixtureMixin, TestCase):
         self.assertEqual(response.context["complaints"]["open_count"], 1)
         self.assertContains(response, "MR-REPORT-STALE")
         self.assertNotContains(response, "MR-REPORT-FRESH")
+        self.assertContains(response, "Corridor noise after midnight")
         self.assertTrue(fresh.pk)
 
     def test_technician_gets_maintenance_data_without_complaint_data(self):

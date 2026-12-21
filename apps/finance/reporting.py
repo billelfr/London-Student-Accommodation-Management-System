@@ -59,8 +59,15 @@ def invoices_with_totals():
 def finance_report(*, as_of=None):
     """Return financial totals from invoice, payment, and deposit ledgers."""
     as_of = as_of or timezone.localdate()
-    invoices = invoices_with_totals().filter(is_cancelled=False)
-    overdue = invoices.filter(due_date__lt=as_of, balance__gt=ZERO)
+    invoices = invoices_with_totals().filter(
+        is_cancelled=False,
+        issued_at__isnull=False,
+    )
+    overdue = invoices.filter(
+        issued_at__isnull=False,
+        due_date__lt=as_of,
+        balance__gt=ZERO,
+    )
 
     invoice_totals = invoices.aggregate(
         invoice_count=Count("pk"),
