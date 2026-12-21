@@ -644,6 +644,8 @@ class InvoiceFilterTests(FinanceViewFixtureMixin, TestCase):
         overdue = self.invoice_with_line(
             invoice_number="INV-OVERDUE", due_date=today - timedelta(days=5)
         )
+        overdue.issued_at = timezone.now()
+        overdue.save(update_fields=["issued_at"])
         cancelled = self.invoice_with_line(invoice_number="INV-CANCELLED")
         cancelled.is_cancelled = True
         cancelled.save(update_fields=["is_cancelled"])
