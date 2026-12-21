@@ -17,6 +17,7 @@ from django.db import IntegrityError, connection, transaction
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import ProtectedError
 from django.test import RequestFactory, SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 
 from apps.bookings.models import Booking
 from apps.operations.models import (
@@ -59,7 +60,13 @@ from .forms import AccommodationForm, RateForm
 from datetime import timedelta
 from django.utils import timezone
 from apps.bookings.models import BookingStatus
-from .services import create_residence, estimate_cost, is_available, select_rate
+from .services import (
+    available_accommodation_ids,
+    create_residence,
+    estimate_cost,
+    is_available,
+    select_rate,
+)
 
 User = get_user_model()
 
@@ -737,6 +744,7 @@ class PropertyManagementViewAndFormTests(PropertyFixtureMixin, TestCase):
             "properties:accommodation_list",
             "properties:accommodation_create",
             "properties:rate_list",
+            "properties:property_report",
         ):
             self.assertEqual(self.client.get(reverse(name)).status_code, 403)
 
@@ -832,8 +840,176 @@ class PropertyManagementViewAndFormTests(PropertyFixtureMixin, TestCase):
         self.assertIsNotNone(audit.created_at)
 
 
+class PropertyReportTests(PropertyFixtureMixin, TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        officer_role, _ = Role.objects.get_or_create(name="accommodation_officer")
+        cls.officer = User.objects.create_user(
+            email="property_report_officer@example.com",
+            password="StrongPass123!",
+            role=officer_role,
+        )
+
+        cls.second_accommodation = Accommodation.objects.create(
+            code="PROP-RES-1-102",
+            floor=cls.floor,
+            flat=cls.flat,
+            type=cls.room_type,
+            room_number="102",
+            capacity=1,
+            status=UnitStatus.AVAILABLE,
+        )
+        cls.occupied_accommodation = cls.accommodation
+        cls.occupied_accommodation.status = UnitStatus.OCCUPIED
+        cls.occupied_accommodation.save(update_fields=["status"])
+
+        cls.confirmed_booking = Booking.objects.create(
+            student=cls.student,
+            accommodation=cls.occupied_accommodation,
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 7, 1),
+            status=BookingStatus.CONFIRMED,
+        )
+        cls.low_rate = Rate.objects.create(
+            residence=cls.residence,
+            type=cls.room_type,
+            academic_period=cls.period,
+            unit=PeriodUnit.WEEK,
+            amount=Decimal("200.00"),
+            valid_from=date(2026, 9, 1),
+            valid_to=date(2027, 6, 30),
+        )
+        cls.high_rate = Rate.objects.create(
+            residence=cls.residence,
+            type=cls.room_type,
+            academic_period=cls.period,
+            unit=PeriodUnit.WEEK,
+            amount=Decimal("300.00"),
+            valid_from=date(2026, 9, 1),
+            valid_to=date(2027, 6, 30),
+        )
+
+    def test_report_reconciles_inventory_availability_occupancy_and_rates(self):
+        self.client.force_login(self.officer)
+        response = self.client.get(
+            reverse("properties:property_report"),
+            {"as_of": "2026-10-01"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["inventory_count"], 2)
+        self.assertEqual(response.context["occupied_count"], 1)
+        self.assertEqual(response.context["available_count"], 1)
+        self.assertEqual(response.context["rate_summary"]["count"], 2)
+        self.assertEqual(response.context["rate_summary"]["minimum"], Decimal("200.00"))
+        self.assertEqual(response.context["rate_summary"]["maximum"], Decimal("300.00"))
+
+    def test_report_shows_offered_and_maintenance_rooms_in_residual(self):
+        self.second_accommodation.status = UnitStatus.MAINTENANCE
+        self.second_accommodation.save(update_fields=["status"])
+        third = Accommodation.objects.create(
+            code="PROP-RES-1-103",
+            floor=self.floor,
+            flat=self.flat,
+            type=self.room_type,
+            room_number="103",
+            capacity=1,
+        )
+        Booking.objects.create(
+            student=self.student,
+            accommodation=third,
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 7, 1),
+            status=BookingStatus.OFFERED,
+            offer_expires_at=timezone.now() + timedelta(days=1),
+        )
+
+        self.client.force_login(self.officer)
+        response = self.client.get(
+            reverse("properties:property_report"), {"as_of": "2026-10-01"}
+        )
+
+        self.assertEqual(response.context["inventory_count"], 3)
+        self.assertEqual(response.context["occupied_count"], 1)
+        self.assertEqual(response.context["available_count"], 0)
+        self.assertEqual(
+            response.context["neither_available_nor_occupied_count"], 2
+        )
+
+    def test_report_occupancy_and_rates_use_inclusive_end_boundaries(self):
+        self.client.force_login(self.officer)
+        response = self.client.get(
+            reverse("properties:property_report"), {"as_of": "2027-06-30"}
+        )
+        self.assertEqual(response.context["occupied_count"], 1)
+        self.assertEqual(response.context["rate_summary"]["count"], 2)
+
+        response = self.client.get(
+            reverse("properties:property_report"), {"as_of": "2027-07-01"}
+        )
+        self.assertEqual(response.context["occupied_count"], 0)
+        self.assertEqual(response.context["rate_summary"]["count"], 0)
+
+    def test_report_filters_residence_and_type(self):
+        other_residence = Residence.objects.create(
+            code="PROP-REPORT-OTHER",
+            name="Other Hall",
+            address="5 Other Street",
+            borough="Westminster",
+            postcode="SW1A 1AA",
+        )
+        other_building = Building.objects.create(
+            residence=other_residence,
+            name="Main",
+        )
+        other_floor = Floor.objects.create(
+            building=other_building,
+            floor_number=1,
+        )
+        Accommodation.objects.create(
+            code="PROP-OTHER-101",
+            floor=other_floor,
+            type=self.room_type,
+            room_number="101",
+            capacity=1,
+        )
+
+        self.client.force_login(self.officer)
+        response = self.client.get(
+            reverse("properties:property_report"),
+            {
+                "as_of": "2026-10-01",
+                "residence": str(other_residence.pk),
+                "type": str(self.room_type.pk),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["inventory_count"], 1)
+        self.assertEqual(response.context["available_count"], 1)
+        self.assertEqual(response.context["occupied_count"], 0)
+        self.assertEqual(response.context["rate_summary"]["count"], 0)
+
+    def test_report_is_role_protected(self):
+        url = reverse("properties:property_report")
+        self.assertEqual(self.client.get(url).status_code, 302)
+
+        self.client.force_login(self.student_user)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
 
 class PropertyAvailabilityAndPricingTests(PropertyFixtureMixin, TestCase):
+    def test_set_based_availability_uses_constant_query_count(self):
+        accommodations = Accommodation.objects.filter(floor__building__residence=self.residence)
+        with CaptureQueriesContext(connection) as queries:
+            available = available_accommodation_ids(
+                accommodations, date(2026, 10, 1), date(2026, 10, 2)
+            )
+
+        self.assertEqual(available, {self.accommodation.pk})
+        self.assertEqual(len(queries), 3)
+
     def test_available_from_and_unit_status_are_respected(self):
         self.accommodation.available_from = date(2026, 10, 1)
         self.accommodation.save(update_fields=["available_from"])
