@@ -1,15 +1,83 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Operations report</h1>
+<form method="get">
+  <label for="residence">Residence</label>
+  <select id="residence" name="residence">
+    <option value="">All residences</option>
+    {% for residence in residences %}
+      <option value="{{ residence.pk }}" {% if selected_residence == residence.pk|stringformat:"s" %}selected{% endif %}>{{ residence.name }}</option>
+    {% endfor %}
+  </select>
+  <label for="category">Category</label>
+  <select id="category" name="category">
+    <option value="">All categories</option>
+    {% for category in categories %}
+      <option value="{{ category.pk }}" {% if selected_category == category.pk|stringformat:"s" %}selected{% endif %}>{{ category.name }}</option>
+    {% endfor %}
+  </select>
+  <label for="urgency">Urgency</label>
+  <select id="urgency" name="urgency">
+    <option value="">All urgencies</option>
+    {% for value, label in urgencies %}
+      <option value="{{ value }}" {% if selected_urgency == value %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <label for="date-from">From</label>
+  <input id="date-from" type="date" name="date_from" value="{{ date_from_text }}">
+  <label for="date-to">To</label>
+  <input id="date-to" type="date" name="date_to" value="{{ date_to_text }}">
+  <button type="submit">Apply filters</button>
+  <a href="{% url 'operations:report' %}">Clear</a>
+</form>
+{% if invalid_date_from or invalid_date_to %}
+  <p>One or more invalid range dates were ignored.</p>
+{% endif %}
 <p>Updated {{ now|date:"DATETIME_FORMAT" }}</p>
 
 <section aria-labelledby="maintenance-summary">
   <h2 id="maintenance-summary">Maintenance requests</h2>
   <p>{{ requests.open_count }} open; {{ requests.overdue_count }} overdue by category response target; {{ requests.unassigned_count }} without a work order.</p>
   <h3>Open requests by status</h3>
-  <ul>{% for row in requests.by_status %}<li>{{ row.status|title }}: {{ row.count }}</li>{% empty %}<li>No open requests.</li>{% endfor %}</ul>
+  {% if requests.by_status %}
+    <table>
+      <thead><tr><th>Status</th><th>Requests</th><th>Share</th></tr></thead>
+      <tbody>
+        {% for row in requests.by_status %}
+          <tr>
+            <td>{{ row.status|title }}</td>
+            <td>{{ row.count }}</td>
+            <td style="width:200px">
+              <div style="background:#37b; height:10px; width:{{ row.percent }}%"></div>
+              {{ row.percent }}%
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No open requests.</p>
+  {% endif %}
   <h3>Open requests by urgency</h3>
-  <ul>{% for row in requests.by_urgency %}<li>{{ row.urgency|title }}: {{ row.count }}</li>{% empty %}<li>No open requests.</li>{% endfor %}</ul>
+  {% if requests.by_urgency %}
+    <table>
+      <thead><tr><th>Urgency</th><th>Requests</th><th>Share</th></tr></thead>
+      <tbody>
+        {% for row in requests.by_urgency %}
+          <tr>
+            <td>{{ row.urgency|title }}</td>
+            <td>{{ row.count }}</td>
+            <td style="width:200px">
+              <div style="background:#b73; height:10px; width:{{ row.percent }}%"></div>
+              {{ row.percent }}%
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No open requests.</p>
+  {% endif %}
   <h3>Overdue requests</h3>
   <ul>{% for item in overdue_requests %}<li><a href="{% url 'operations:request_detail' item.pk %}">{{ item.request_number }}</a> — {{ item.category.name }}, deadline {{ item.deadline|date:"SHORT_DATETIME_FORMAT" }}</li>{% empty %}<li>No overdue requests.</li>{% endfor %}</ul>
 </section>
@@ -25,9 +93,45 @@
   <h2 id="complaint-summary">Complaints</h2>
   <p>{{ complaints.total_count }} total; {{ complaints.open_count }} open.</p>
   <h3>By status</h3>
-  <ul>{% for row in complaints.by_status %}<li>{{ row.status|title }}: {{ row.count }}</li>{% empty %}<li>No complaints.</li>{% endfor %}</ul>
+  {% if complaints.by_status %}
+    <table>
+      <thead><tr><th>Status</th><th>Complaints</th><th>Share</th></tr></thead>
+      <tbody>
+        {% for row in complaints.by_status %}
+          <tr>
+            <td>{{ row.status|title }}</td>
+            <td>{{ row.count }}</td>
+            <td style="width:200px">
+              <div style="background:#3b7; height:10px; width:{{ row.percent }}%"></div>
+              {{ row.percent }}%
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No complaints.</p>
+  {% endif %}
   <h3>Open complaints by type</h3>
-  <ul>{% for row in complaints.by_type %}<li>{{ row.type__name }}: {{ row.count }}</li>{% empty %}<li>No open complaints.</li>{% endfor %}</ul>
+  {% if complaints.by_type %}
+    <table>
+      <thead><tr><th>Type</th><th>Complaints</th><th>Share</th></tr></thead>
+      <tbody>
+        {% for row in complaints.by_type %}
+          <tr>
+            <td>{{ row.type__name }}</td>
+            <td>{{ row.count }}</td>
+            <td style="width:200px">
+              <div style="background:#73b; height:10px; width:{{ row.percent }}%"></div>
+              {{ row.percent }}%
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No open complaints.</p>
+  {% endif %}
   <h3>Oldest open complaints</h3>
   <ul>{% for item in complaints.oldest_open %}<li><a href="{% url 'operations:complaint_detail' item.pk %}">{{ item.description|truncatechars:60 }}</a> — {{ item.created_at|date:"SHORT_DATE_FORMAT" }}</li>{% empty %}<li>No open complaints.</li>{% endfor %}</ul>
 </section>

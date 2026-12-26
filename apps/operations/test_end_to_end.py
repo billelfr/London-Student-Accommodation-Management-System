@@ -393,3 +393,84 @@ class BackendEndToEndTests(TestCase):
         )
         deposit.refresh_from_db()
         self.assertEqual(deposit.amount_refunded, Decimal("500.00"))
+
+    def test_reporting_occupancy_charts_and_filters(self):
+        camden = Residence.objects.get(code="CAM")
+        greenwich = Residence.objects.get(code="GRN")
+        plumbing = IncidentCategory.objects.get(name="Plumbing")
+
+        # Dashboard occupancy rate
+        self.client.force_login(self._user("residence@demo.lsl"))
+        home_resp = self.client.get(reverse("home"))
+        self.assertEqual(home_resp.status_code, 200)
+        res_kpis = home_resp.context["residence_kpis"]
+        self.assertEqual(res_kpis["total_rooms"], 3)
+        self.assertIn("occupancy_rate", res_kpis)
+
+        # Property report occupancy rate and chart rows
+        self.client.force_login(self._user("officer@demo.lsl"))
+        prop_resp = self.client.get(
+            reverse("properties:property_report"), {"as_of": "2026-09-20"}
+        )
+        self.assertEqual(prop_resp.status_code, 200)
+        self.assertIsNotNone(prop_resp.context["occupancy_rate"])
+        self.assertEqual(len(prop_resp.context["occupancy_rows"]), 3)
+        self.assertContains(prop_resp, "Occupancy rate")
+
+        # Finance report filters and bar chart rows
+        self.client.force_login(self._user("finance@demo.lsl"))
+        fin_cam = self.client.get(
+            reverse("finance:report"),
+            {
+                "residence": camden.pk,
+                "date_from": "2026-09-01",
+                "date_to": "2026-10-31",
+            },
+        )
+        self.assertEqual(fin_cam.status_code, 200)
+        self.assertGreaterEqual(fin_cam.context["invoices"]["invoice_count"], 1)
+        self.assertEqual(len(fin_cam.context["billing_bars"]), 3)
+        self.assertEqual(len(fin_cam.context["payment_bars"]), 2)
+
+        fin_grn = self.client.get(
+            reverse("finance:report"), {"residence": greenwich.pk}
+        )
+        self.assertEqual(fin_grn.status_code, 200)
+        self.assertEqual(fin_grn.context["invoices"]["invoice_count"], 0)
+
+        fin_invalid = self.client.get(
+            reverse("finance:report"), {"date_from": "not-a-date", "date_to": "bad"}
+        )
+        self.assertEqual(fin_invalid.status_code, 200)
+        self.assertTrue(fin_invalid.context["invalid_date_from"])
+        self.assertTrue(fin_invalid.context["invalid_date_to"])
+
+        # Operations report filters and chart percentages
+        self.client.force_login(self._user("residence@demo.lsl"))
+        ops_cam = self.client.get(
+            reverse("operations:report"),
+            {
+                "residence": camden.pk,
+                "category": plumbing.pk,
+                "urgency": UrgencyLevel.MEDIUM,
+            },
+        )
+        self.assertEqual(ops_cam.status_code, 200)
+        self.assertGreaterEqual(ops_cam.context["requests"]["open_count"], 1)
+        self.assertIn("percent", ops_cam.context["requests"]["by_status"][0])
+        self.assertIn("percent", ops_cam.context["requests"]["by_urgency"][0])
+
+        ops_grn = self.client.get(
+            reverse("operations:report"), {"residence": greenwich.pk}
+        )
+        self.assertEqual(ops_grn.status_code, 200)
+        self.assertEqual(ops_grn.context["requests"]["open_count"], 0)
+        self.assertEqual(ops_grn.context["complaints"]["total_count"], 0)
+
+        ops_invalid = self.client.get(
+            reverse("operations:report"),
+            {"urgency": "bogus", "date_from": "bad-date"},
+        )
+        self.assertEqual(ops_invalid.status_code, 200)
+        self.assertEqual(ops_invalid.context["selected_urgency"], "")
+        self.assertTrue(ops_invalid.context["invalid_date_from"])

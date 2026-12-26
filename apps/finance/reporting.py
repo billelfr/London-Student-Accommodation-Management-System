@@ -56,13 +56,43 @@ def invoices_with_totals():
     )
 
 
-def finance_report(*, as_of=None):
-    """Return financial totals from invoice, payment, and deposit ledgers."""
+def _amount_bars(items, total):
+    """Build bar-chart rows for monetary totals."""
+    total_val = Decimal(total or 0)
+    return [
+        {
+            "label": label,
+            "amount": amount,
+            "percent": round(100 * float(amount / total_val)) if total_val > 0 else 0,
+            "color": color,
+        }
+        for label, amount, color in items
+    ]
+
+
+def finance_report(*, as_of=None, residence_id=None, date_from=None, date_to=None):
+    """Return financial totals from invoice, payment, and deposit ledgers.
+
+    When provided:
+    - ``residence_id`` scopes invoices, deposits, deductions, and payments
+      (payments matched via live allocations, deduplicated).
+    - ``date_from`` / ``date_to`` filter invoices by ``due_date`` and payments
+      by ``paid_on``. Deposit totals remain ledger totals for the residence.
+    """
     as_of = as_of or timezone.localdate()
     invoices = invoices_with_totals().filter(
         is_cancelled=False,
         issued_at__isnull=False,
     )
+    if residence_id is not None:
+        invoices = invoices.filter(
+            agreement__booking__accommodation__floor__building__residence_id=residence_id
+        )
+    if date_from is not None:
+        invoices = invoices.filter(due_date__gte=date_from)
+    if date_to is not None:
+        invoices = invoices.filter(due_date__lte=date_to)
+
     overdue = invoices.filter(
         issued_at__isnull=False,
         due_date__lt=as_of,
@@ -78,6 +108,17 @@ def finance_report(*, as_of=None):
         overdue_count=Count("pk"),
         overdue_balance=Coalesce(Sum("balance"), ZERO, output_field=MONEY),
     )
+    collected_on_invoices = invoice_totals["billed"] - invoice_totals["outstanding"]
+    upcoming_balance = invoice_totals["outstanding"] - overdue_totals["overdue_balance"]
+    billing_bars = _amount_bars(
+        [
+            ("Collected", collected_on_invoices, "#3b7"),
+            ("Overdue balance", overdue_totals["overdue_balance"], "#c44"),
+            ("Not yet due", upcoming_balance, "#37b"),
+        ],
+        invoice_totals["billed"],
+    )
+
     student_balances = (
         invoices.values(
             "agreement__booking__student_id",
@@ -91,21 +132,56 @@ def finance_report(*, as_of=None):
     )
 
     active_payments = Payment.objects.filter(cancelled_at__isnull=True)
+    cancelled_payments = Payment.objects.filter(cancelled_at__isnull=False)
+    allocations_qs = PaymentAllocation.objects.filter(
+        payment__cancelled_at__isnull=True,
+        invoice__is_cancelled=False,
+    )
+    if residence_id is not None:
+        active_payments = active_payments.filter(
+            allocations__invoice__agreement__booking__accommodation__floor__building__residence_id=residence_id
+        ).distinct()
+        cancelled_payments = cancelled_payments.filter(
+            allocations__invoice__agreement__booking__accommodation__floor__building__residence_id=residence_id
+        ).distinct()
+        allocations_qs = allocations_qs.filter(
+            invoice__agreement__booking__accommodation__floor__building__residence_id=residence_id
+        )
+    if date_from is not None:
+        active_payments = active_payments.filter(paid_on__gte=date_from)
+        cancelled_payments = cancelled_payments.filter(paid_on__gte=date_from)
+        allocations_qs = allocations_qs.filter(payment__paid_on__gte=date_from)
+    if date_to is not None:
+        active_payments = active_payments.filter(paid_on__lte=date_to)
+        cancelled_payments = cancelled_payments.filter(paid_on__lte=date_to)
+        allocations_qs = allocations_qs.filter(payment__paid_on__lte=date_to)
+
     payments_received = active_payments.aggregate(
         payment_count=Count("pk"),
         received=Coalesce(Sum("amount"), ZERO, output_field=MONEY),
     )
-    allocated = PaymentAllocation.objects.filter(
-        payment__cancelled_at__isnull=True,
-        invoice__is_cancelled=False,
-    ).aggregate(total=Coalesce(Sum("amount"), ZERO, output_field=MONEY))["total"]
+    allocated = allocations_qs.aggregate(
+        total=Coalesce(Sum("amount"), ZERO, output_field=MONEY)
+    )["total"]
     payments_received["allocated"] = allocated
     payments_received["unapplied"] = payments_received["received"] - allocated
-    payments_received["cancelled_count"] = Payment.objects.filter(
-        cancelled_at__isnull=False
-    ).count()
+    payments_received["cancelled_count"] = cancelled_payments.count()
+    payment_bars = _amount_bars(
+        [
+            ("Allocated", payments_received["allocated"], "#3b7"),
+            ("Unapplied", max(payments_received["unapplied"], Decimal("0.00")), "#b73"),
+        ],
+        payments_received["received"],
+    )
 
     deposits = Deposit.objects.all()
+    deductions = DepositDeduction.objects.all()
+    if residence_id is not None:
+        deposits = deposits.filter(
+            booking__accommodation__floor__building__residence_id=residence_id
+        )
+        deductions = deductions.filter(deposit__in=deposits)
+
     deposit_totals = deposits.aggregate(
         deposit_count=Count("pk"),
         required=Coalesce(Sum("amount_required"), ZERO, output_field=MONEY),
@@ -118,7 +194,7 @@ def finance_report(*, as_of=None):
         ),
         refunded_count=Count("pk", filter=Q(amount_refunded__isnull=False)),
     )
-    deposit_totals["deducted"] = DepositDeduction.objects.aggregate(
+    deposit_totals["deducted"] = deductions.aggregate(
         total=Coalesce(Sum("amount"), ZERO, output_field=MONEY)
     )["total"]
     deposit_totals["held"] = (
@@ -133,11 +209,13 @@ def finance_report(*, as_of=None):
     return {
         "as_of": as_of,
         "invoices": {**invoice_totals, **overdue_totals},
+        "billing_bars": billing_bars,
         "overdue_invoices": overdue.select_related(
             "agreement__booking__student__user", "agreement__booking__accommodation"
         ).order_by("due_date", "pk")[:10],
         "student_balances": student_balances,
         "payments": payments_received,
+        "payment_bars": payment_bars,
         "recent_payments": active_payments.select_related("student__user")
         .order_by("-paid_on", "-pk")[:10],
         "deposits": deposit_totals,

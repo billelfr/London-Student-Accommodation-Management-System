@@ -225,10 +225,15 @@ def _residence_kpis(today, now):
     overdue_count = sum(
         1 for req in open_requests if req.deadline and req.deadline < now
     )
+    total_rooms = Accommodation.objects.count()
+    occupied_rooms = Accommodation.objects.filter(status=UnitStatus.OCCUPIED).count()
+    occupancy_rate = (
+        round(100 * occupied_rooms / total_rooms, 1) if total_rooms else None
+    )
     return {
-        "occupied_rooms": Accommodation.objects.filter(
-            status=UnitStatus.OCCUPIED
-        ).count(),
+        "total_rooms": total_rooms,
+        "occupied_rooms": occupied_rooms,
+        "occupancy_rate": occupancy_rate,
         "available_rooms": Accommodation.objects.filter(
             status=UnitStatus.AVAILABLE
         ).count(),

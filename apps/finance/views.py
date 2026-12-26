@@ -49,18 +49,47 @@ from .services import (
 FINANCE_ROLES = ("finance", "manager")
 
 
+def _parse_iso_date(value):
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
 @login_required
 @role_required(*FINANCE_ROLES)
 def report(request):
-    as_of_text = request.GET.get("as_of", "").strip()
-    try:
-        as_of = date.fromisoformat(as_of_text) if as_of_text else timezone.localdate()
-    except ValueError:
-        as_of = timezone.localdate()
+    from apps.properties.models import Residence
 
-    context = finance_report(as_of=as_of)
-    context["as_of_text"] = as_of.isoformat()
-    context["invalid_as_of"] = bool(as_of_text and as_of_text != as_of.isoformat())
+    as_of_text = request.GET.get("as_of", "").strip()
+    as_of = _parse_iso_date(as_of_text) or timezone.localdate()
+    residence_text = request.GET.get("residence", "").strip()
+    residence_id = int(residence_text) if residence_text.isdigit() else None
+    date_from_text = request.GET.get("date_from", "").strip()
+    date_to_text = request.GET.get("date_to", "").strip()
+    date_from = _parse_iso_date(date_from_text)
+    date_to = _parse_iso_date(date_to_text)
+
+    context = finance_report(
+        as_of=as_of,
+        residence_id=residence_id,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    context.update(
+        {
+            "as_of_text": as_of.isoformat(),
+            "invalid_as_of": bool(as_of_text and as_of_text != as_of.isoformat()),
+            "residences": Residence.objects.order_by("name"),
+            "selected_residence": str(residence_id) if residence_id is not None else "",
+            "date_from_text": date_from.isoformat() if date_from else "",
+            "date_to_text": date_to.isoformat() if date_to else "",
+            "invalid_date_from": bool(date_from_text and date_from is None),
+            "invalid_date_to": bool(date_to_text and date_to is None),
+        }
+    )
     return render(request, "finance/report.html", context)
 
 MONEY = DecimalField(max_digits=12, decimal_places=2)

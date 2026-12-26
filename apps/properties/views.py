@@ -113,6 +113,37 @@ def property_report(request):
     neither_available_nor_occupied_count = (
         inventory_count - available_count - occupied_count
     )
+    occupancy_rate = (
+        round(100 * occupied_count / inventory_count, 1) if inventory_count else None
+    )
+    for row in inventory_by_status:
+        row["percent"] = (
+            round(100 * row["count"] / inventory_count) if inventory_count else 0
+        )
+    occupancy_rows = [
+        {
+            "label": "Occupied (confirmed bookings)",
+            "count": occupied_count,
+            "percent": round(100 * occupied_count / inventory_count) if inventory_count else 0,
+            "color": "#37b",
+        },
+        {
+            "label": "Available (1-day stay)",
+            "count": available_count,
+            "percent": round(100 * available_count / inventory_count) if inventory_count else 0,
+            "color": "#3b7",
+        },
+        {
+            "label": "Neither available nor occupied",
+            "count": neither_available_nor_occupied_count,
+            "percent": (
+                round(100 * neither_available_nor_occupied_count / inventory_count)
+                if inventory_count
+                else 0
+            ),
+            "color": "#b73",
+        },
+    ]
 
     return render(
         request,
@@ -130,6 +161,8 @@ def property_report(request):
             "available_count": available_count,
             "occupied_count": occupied_count,
             "neither_available_nor_occupied_count": neither_available_nor_occupied_count,
+            "occupancy_rate": occupancy_rate,
+            "occupancy_rows": occupancy_rows,
             "rate_summary": rate_summary,
             "active_rates": active_rates,
         },
