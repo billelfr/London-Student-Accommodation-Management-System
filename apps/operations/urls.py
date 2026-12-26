@@ -25,6 +25,34 @@ urlpatterns = [
     path("my/requests/", views.my_requests, name="my_requests"),
     path("my/requests/new/", views.request_create, name="request_create"),
     path("my/requests/<int:pk>/", views.my_request_detail, name="my_request_detail"),
+    path(
+        "my/requests/<int:pk>/feedback/",
+        views.request_feedback,
+        name="request_feedback",
+    ),
     path("my/complaints/", views.my_complaints, name="my_complaints"),
     path("my/complaints/new/", views.complaint_create, name="complaint_create"),
+    path(
+        "my/complaints/<int:pk>/rate/",
+        views.complaint_rate,
+        name="complaint_rate",
+    ),
+    path("messages/", views.message_list, name="message_list"),
+    path("messages/<int:pk>/", views.message_detail, name="message_detail"),
+    path(
+        "messages/<int:pk>/read/",
+        views.message_mark_read,
+        name="message_mark_read",
+    ),
+    path("favourites/add/", views.favourite_add, name="favourite_add"),
+    path(
+        "favourites/<str:feature_key>/remove/",
+        views.favourite_remove,
+        name="favourite_remove",
+    ),
+    path(
+        "favourites/<str:feature_key>/move/",
+        views.favourite_move,
+        name="favourite_move",
+    ),
 ]

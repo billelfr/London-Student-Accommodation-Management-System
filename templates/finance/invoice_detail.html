@@ -87,5 +87,6 @@
     <p>No payments allocated to this invoice.</p>
   {% endif %}
 
+  <a href="{% url 'finance:invoice_pdf' invoice.pk %}">Download PDF</a>
   <button type="button" onclick="window.print()">Print invoice</button>
 {% endblock %}

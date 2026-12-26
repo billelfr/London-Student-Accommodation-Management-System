@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>{{ message_obj.subject|default:"(No subject)" }}</h1>
+
+  <p><a href="{% url 'operations:message_list' %}">Back to messages</a></p>
+
+  <dl>
+    <dt>From</dt>
+    <dd>{% if message_obj.sender %}{{ message_obj.sender.email }}{% else %}System{% endif %}</dd>
+    <dt>Sent</dt>
+    <dd>{{ message_obj.sent_at }}</dd>
+    <dt>Read</dt>
+    <dd>{{ message_obj.read_at|default:"Just now" }}</dd>
+  </dl>
+
+  <div>{{ message_obj.body|linebreaks }}</div>
+{% endblock %}

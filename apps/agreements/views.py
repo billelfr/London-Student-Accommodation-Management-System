@@ -7,13 +7,19 @@ from django.shortcuts import get_object_or_404, redirect, render
 from apps.accounts.permissions import role_required
 from apps.bookings.models import Booking
 
-from .forms import AgreementCreateForm, InspectionForm, InspectionItemForm
+from .forms import (
+    AgreementCreateForm,
+    InspectionForm,
+    InspectionItemForm,
+    RightToRentCheckForm,
+)
 from .models import Agreement, AgreementStatus, InspectionKind
 from .services import (
     accept_agreement,
     cancel_agreement,
     create_agreement,
     record_inspection,
+    record_right_to_rent_check,
     send_agreement,
 )
 
@@ -59,7 +65,8 @@ def agreement_create(request, booking_pk):
                     occupants=form.cleaned_data["occupants"],
                 )
             except ValidationError as exc:
-                form.add_error(None, exc.message)
+                for message in exc.messages:
+                    form.add_error(None, message)
             else:
                 messages.success(request, f"Agreement version {agreement.version} created.")
                 return redirect("agreements:detail", pk=agreement.pk)
@@ -88,6 +95,9 @@ def agreement_detail(request, pk):
         {
             "agreement": agreement,
             "occupants": agreement.occupants.select_related("student__user"),
+            "right_to_rent_checks": agreement.right_to_rent_checks.select_related(
+                "student__user", "checked_by", "evidence"
+            ).order_by("-check_date"),
             "inspections": agreement.booking.inspections.prefetch_related("items").order_by(
                 "inspected_at"
             ),
@@ -169,7 +179,8 @@ def inspection_create(request, booking_pk, kind):
                     **form.cleaned_data,
                 )
             except ValidationError as exc:
-                form.add_error(None, exc.message)
+                for message in exc.messages:
+                    form.add_error(None, message)
             else:
                 messages.success(request, f"{kind.replace('_', '-').title()} inspection recorded.")
                 return redirect("agreements:booking_agreements", booking_pk=booking.pk)
@@ -200,4 +211,35 @@ def booking_agreements(request, booking_pk):
             "agreements": agreements,
             "is_staff": is_staff,
         },
+    )
+
+
+@login_required
+@role_required(*STAFF_ROLES)
+def right_to_rent_create(request, pk):
+    agreement = get_object_or_404(
+        Agreement.objects.select_related("booking__student__user", "booking__accommodation"),
+        pk=pk,
+    )
+    if request.method == "POST":
+        form = RightToRentCheckForm(request.POST, agreement=agreement)
+        if form.is_valid():
+            try:
+                record_right_to_rent_check(
+                    agreement,
+                    actor=request.user,
+                    **form.cleaned_data,
+                )
+            except ValidationError as exc:
+                for message in exc.messages:
+                    form.add_error(None, message)
+            else:
+                messages.success(request, "Right to Rent check recorded.")
+                return redirect("agreements:detail", pk=agreement.pk)
+    else:
+        form = RightToRentCheckForm(agreement=agreement)
+    return render(
+        request,
+        "agreements/right_to_rent_form.html",
+        {"form": form, "agreement": agreement},
     )

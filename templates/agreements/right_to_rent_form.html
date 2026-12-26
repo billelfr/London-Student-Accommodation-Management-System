@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+  <h1>Record Right to Rent check — {{ agreement }}</h1>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Save check</button>
+  </form>
+  <p><a href="{% url 'agreements:detail' agreement.pk %}">Back to agreement</a></p>
+{% endblock %}

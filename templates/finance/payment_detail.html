@@ -49,5 +49,6 @@
     <p><em>This payment is cancelled. Its history is kept for the audit trail.</em></p>
   {% endif %}
 
+  <a href="{% url 'finance:payment_receipt_pdf' payment.pk %}">Download PDF</a>
   <button type="button" onclick="window.print()">Print receipt</button>
 {% endblock %}

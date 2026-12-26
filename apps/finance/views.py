@@ -1,11 +1,13 @@
+import csv
 from datetime import date
 from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
@@ -28,6 +30,7 @@ from .forms import (
     PaymentForm,
 )
 from .models import Deposit, Invoice, InvoiceLine, Payment, PaymentAllocation
+from .pdf import render_text_pdf
 from .reporting import finance_report, invoices_with_totals
 from .services import (
     allocate_payment,
@@ -756,3 +759,187 @@ def my_payments(request):
     student = get_or_create_student_profile(request.user)
     payments = student.payments.select_related("recorded_by").order_by("-paid_on", "-id")
     return render(request, "finance/my_payments.html", {"payments": payments})
+
+
+# --------------------------------------------------------------------------- #
+# PDF & CSV exports (Section 5.1 / 5.2)
+# --------------------------------------------------------------------------- #
+
+
+def _can_access_finance_record(user, student_user_id):
+    if user.is_superuser:
+        return True
+    role_name = user.role.name if user.role_id else None
+    if role_name in FINANCE_ROLES:
+        return True
+    return user.pk == student_user_id
+
+
+@login_required
+def invoice_pdf(request, pk):
+    invoice = get_object_or_404(
+        invoices_with_totals().select_related(
+            "agreement__booking__student__user",
+            "agreement__booking__accommodation",
+        ),
+        pk=pk,
+    )
+    student_user = invoice.agreement.booking.student.user
+    if not _can_access_finance_record(request.user, student_user.pk):
+        raise PermissionDenied
+
+    label = invoice.invoice_number or f"INV-{invoice.pk}"
+    lines = [
+        "London Student Living — Invoice / Payment Request",
+        f"Invoice number: {label}",
+        f"Student: {student_user.get_full_name() or student_user.email} ({student_user.email})",
+        f"Accommodation: {invoice.agreement.booking.accommodation}",
+        f"Period: {invoice.period_start} to {invoice.period_end}",
+        f"Due date: {invoice.due_date}",
+        f"Issued at: {invoice.issued_at or 'Draft'}",
+        f"Status: {'Cancelled' if invoice.is_cancelled else ('Issued' if invoice.issued_at else 'Draft')}",
+        "",
+        "Line items:",
+    ]
+    for line in invoice.lines.all():
+        lines.append(f"  - {line.label}: GBP {line.amount:.2f}")
+    lines.extend(
+        [
+            "",
+            f"Total amount:      GBP {invoice.total_amount:.2f}",
+            f"Allocated amount:  GBP {invoice.allocated_amount:.2f}",
+            f"Outstanding due:   GBP {invoice.balance:.2f}",
+        ]
+    )
+    pdf_bytes = render_text_pdf(f"Invoice {label}", lines)
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = f'inline; filename="invoice-{label}.pdf"'
+    return response
+
+
+@login_required
+def payment_receipt_pdf(request, pk):
+    payment = get_object_or_404(
+        Payment.objects.select_related("student__user", "recorded_by"), pk=pk
+    )
+    student_user = payment.student.user
+    if not _can_access_finance_record(request.user, student_user.pk):
+        raise PermissionDenied
+
+    unapplied = payment_unapplied(payment)
+    lines = [
+        "London Student Living — Payment Receipt",
+        f"Receipt number: {payment.receipt_number}",
+        f"Student: {student_user.get_full_name() or student_user.email} ({student_user.email})",
+        f"Paid on: {payment.paid_on}",
+        f"Amount: GBP {payment.amount:.2f}",
+        f"Method: {payment.method}",
+        f"Reference: {payment.reference or '-'}",
+        f"Recorded by: {payment.recorded_by.email}",
+        f"Unapplied credit: GBP {unapplied:.2f}",
+    ]
+    if payment.cancelled_at:
+        lines.extend(
+            [
+                "",
+                f"CANCELLED on {payment.cancelled_at}",
+                f"Reason: {payment.cancel_reason}",
+            ]
+        )
+    allocations = payment.allocations.select_related("invoice")
+    if allocations:
+        lines.append("")
+        lines.append("Allocations:")
+        for alloc in allocations:
+            inv_label = alloc.invoice.invoice_number or f"Invoice {alloc.invoice.pk}"
+            lines.append(f"  - {inv_label}: GBP {alloc.amount:.2f}")
+
+    pdf_bytes = render_text_pdf(f"Receipt {payment.receipt_number}", lines)
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = (
+        f'inline; filename="receipt-{payment.receipt_number}.pdf"'
+    )
+    return response
+
+
+@login_required
+@role_required(*FINANCE_ROLES)
+def invoice_export_csv(request):
+    response = HttpResponse(content_type="text/csv")
+    response["Content-Disposition"] = 'attachment; filename="invoices.csv"'
+    writer = csv.writer(response)
+    writer.writerow(
+        [
+            "Invoice Number",
+            "Student Email",
+            "Accommodation",
+            "Period Start",
+            "Period End",
+            "Due Date",
+            "Total",
+            "Allocated",
+            "Balance",
+            "Cancelled",
+        ]
+    )
+    invoices = (
+        invoices_with_totals()
+        .select_related(
+            "agreement__booking__student__user",
+            "agreement__booking__accommodation",
+        )
+        .order_by("due_date", "id")
+    )
+    for inv in invoices:
+        writer.writerow(
+            [
+                inv.invoice_number or "",
+                inv.agreement.booking.student.user.email,
+                str(inv.agreement.booking.accommodation),
+                inv.period_start,
+                inv.period_end,
+                inv.due_date,
+                inv.total_amount,
+                inv.allocated_amount,
+                inv.balance,
+                "yes" if inv.is_cancelled else "no",
+            ]
+        )
+    return response
+
+
+@login_required
+@role_required(*FINANCE_ROLES)
+def payment_export_csv(request):
+    response = HttpResponse(content_type="text/csv")
+    response["Content-Disposition"] = 'attachment; filename="payments.csv"'
+    writer = csv.writer(response)
+    writer.writerow(
+        [
+            "Receipt Number",
+            "Student Email",
+            "Paid On",
+            "Amount",
+            "Method",
+            "Reference",
+            "Recorded By",
+            "Cancelled At",
+        ]
+    )
+    payments = Payment.objects.select_related("student__user", "recorded_by").order_by(
+        "-paid_on", "-id"
+    )
+    for pay in payments:
+        writer.writerow(
+            [
+                pay.receipt_number,
+                pay.student.user.email,
+                pay.paid_on,
+                pay.amount,
+                pay.method,
+                pay.reference,
+                pay.recorded_by.email,
+                pay.cancelled_at or "",
+            ]
+        )
+    return response

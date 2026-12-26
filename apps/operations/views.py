@@ -1,10 +1,12 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.views.decorators.http import require_POST
 
+from apps.accounts.dashboard import available_features_for_user
 from apps.accounts.decorators import atomic_post
 from apps.accounts.permissions import role_required
 from apps.accounts.services import log_action
@@ -12,7 +14,9 @@ from apps.students.services import get_or_create_student_profile
 
 from .forms import (
     ComplaintForm,
+    ComplaintRatingForm,
     ComplaintResponseForm,
+    MaintenanceFeedbackForm,
     MaintenanceRequestForm,
     MaintenanceTriageForm,
     WorkOrderForm,
@@ -21,8 +25,10 @@ from .forms import (
 from .models import (
     Complaint,
     ComplaintType,
+    Favourite,
     IncidentCategory,
     MaintenanceRequest,
+    Message,
     RequestStatus,
     UrgencyLevel,
     WorkOrder,
@@ -106,11 +112,90 @@ def my_request_detail(request, pk):
         pk=pk,
         student=student,
     )
+    can_give_feedback = maintenance_request.status in (
+        RequestStatus.RESOLVED,
+        RequestStatus.CLOSED,
+    )
+    feedback_form = (
+        MaintenanceFeedbackForm(instance=maintenance_request)
+        if can_give_feedback
+        else None
+    )
     return render(
         request,
         "operations/my_request_detail.html",
-        {"request_obj": maintenance_request, "now": timezone.now()},
+        {
+            "request_obj": maintenance_request,
+            "now": timezone.now(),
+            "can_give_feedback": can_give_feedback,
+            "feedback_form": feedback_form,
+        },
     )
+
+
+@login_required
+@role_required("student")
+@require_POST
+@atomic_post
+def request_feedback(request, pk):
+    student = get_or_create_student_profile(request.user)
+    maintenance_request = get_object_or_404(
+        MaintenanceRequest, pk=pk, student=student
+    )
+    if maintenance_request.status not in (
+        RequestStatus.RESOLVED,
+        RequestStatus.CLOSED,
+    ):
+        messages.error(
+            request,
+            "You can confirm or rate a maintenance request only after it is resolved.",
+        )
+        return redirect("operations:my_request_detail", pk=maintenance_request.pk)
+
+    form = MaintenanceFeedbackForm(request.POST, instance=maintenance_request)
+    if form.is_valid():
+        updated = form.save()
+        log_action(
+            request.user,
+            "maintenance_request_feedback",
+            updated,
+            details={
+                "student_confirmed": updated.student_confirmed,
+                "rating": updated.rating,
+            },
+        )
+        messages.success(request, "Thank you, your feedback has been saved.")
+    else:
+        messages.error(request, "Please check your feedback submission.")
+    return redirect("operations:my_request_detail", pk=maintenance_request.pk)
+
+
+@login_required
+@role_required("student")
+@require_POST
+@atomic_post
+def complaint_rate(request, pk):
+    student = get_or_create_student_profile(request.user)
+    complaint = get_object_or_404(Complaint, pk=pk, student=student)
+    if complaint.status not in (RequestStatus.RESOLVED, RequestStatus.CLOSED):
+        messages.error(
+            request,
+            "You can rate a complaint only after it is resolved or closed.",
+        )
+        return redirect("operations:my_complaints")
+    form = ComplaintRatingForm(request.POST, instance=complaint)
+    if form.is_valid():
+        updated = form.save()
+        log_action(
+            request.user,
+            "complaint_rated",
+            updated,
+            details={"rating": updated.rating},
+        )
+        messages.success(request, "Thank you for rating how your complaint was handled.")
+    else:
+        messages.error(request, "Enter a rating between 1 and 5.")
+    return redirect("operations:my_complaints")
 
 
 # --------------------------------------------------------------------------- #
@@ -462,3 +547,92 @@ def complaint_detail(request, pk):
         "operations/complaint_detail.html",
         {"complaint": complaint, "form": form},
     )
+
+
+# --------------------------------------------------------------------------- #
+# Messages & Favourites (Section 0)
+# --------------------------------------------------------------------------- #
+
+
+@login_required
+def message_list(request):
+    inbox = Message.objects.filter(recipient=request.user).select_related("sender").order_by("-sent_at")
+    unread_count = inbox.filter(read_at__isnull=True).count()
+    return render(
+        request,
+        "operations/message_list.html",
+        {"inbox": inbox, "unread_count": unread_count},
+    )
+
+
+@login_required
+def message_detail(request, pk):
+    msg = get_object_or_404(
+        Message.objects.select_related("sender"), pk=pk, recipient=request.user
+    )
+    if msg.read_at is None:
+        msg.read_at = timezone.now()
+        msg.save(update_fields=["read_at"])
+    return render(request, "operations/message_detail.html", {"message_obj": msg})
+
+
+@login_required
+@require_POST
+def message_mark_read(request, pk):
+    msg = get_object_or_404(Message, pk=pk, recipient=request.user)
+    if msg.read_at is None:
+        msg.read_at = timezone.now()
+        msg.save(update_fields=["read_at"])
+    return redirect("operations:message_list")
+
+
+@login_required
+@require_POST
+def favourite_add(request):
+    feature_key = request.POST.get("feature_key", "").strip()
+    allowed = available_features_for_user(request.user)
+    if feature_key not in allowed:
+        messages.error(request, "That shortcut is not available for your role.")
+        return redirect("home")
+
+    if not Favourite.objects.filter(user=request.user, feature_key=feature_key).exists():
+        max_pos = Favourite.objects.filter(user=request.user).aggregate(
+            max_pos=Max("position")
+        )["max_pos"]
+        next_pos = 1 if max_pos is None else max_pos + 1
+        Favourite.objects.create(
+            user=request.user, feature_key=feature_key, position=next_pos
+        )
+        messages.success(request, f"Pinned '{allowed[feature_key]['label']}'.")
+    return redirect("home")
+
+
+@login_required
+@require_POST
+def favourite_remove(request, feature_key):
+    Favourite.objects.filter(user=request.user, feature_key=feature_key).delete()
+    return redirect("home")
+
+
+@login_required
+@require_POST
+def favourite_move(request, feature_key):
+    direction = request.POST.get("direction", "").strip()
+    favs = list(
+        Favourite.objects.filter(user=request.user).order_by("position", "feature_key")
+    )
+    idx = next((i for i, f in enumerate(favs) if f.feature_key == feature_key), None)
+    if idx is None:
+        return redirect("home")
+    if direction == "up" and idx > 0:
+        favs[idx - 1], favs[idx] = favs[idx], favs[idx - 1]
+    elif direction == "down" and idx < len(favs) - 1:
+        favs[idx + 1], favs[idx] = favs[idx], favs[idx + 1]
+    else:
+        return redirect("home")
+
+    for pos, fav in enumerate(favs, start=1):
+        if fav.position != pos:
+            fav.position = pos
+            fav.save(update_fields=["position"])
+    return redirect("home")

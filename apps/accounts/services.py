@@ -1,6 +1,14 @@
 def notify(user, subject, body):
-    # TODO: Send or queue the notification.
-    return None
+    """Persist an in-app notification message for the recipient user."""
+    if user is None or not getattr(user, "pk", None):
+        return None
+    from apps.operations.models import Message
+
+    return Message.objects.create(
+        recipient=user,
+        subject=str(subject)[:200],
+        body=str(body),
+    )
 
 
 

@@ -8,7 +8,7 @@
   {% if complaints %}
     <table>
       <thead>
-        <tr><th>#</th><th>Residence</th><th>Type</th><th>Summary</th><th>Status</th><th>Raised</th><th>Response</th></tr>
+        <tr><th>#</th><th>Residence</th><th>Type</th><th>Summary</th><th>Status</th><th>Raised</th><th>Response</th><th>Rating</th></tr>
       </thead>
       <tbody>
         {% for complaint in complaints %}
@@ -20,6 +20,19 @@
             <td>{{ complaint.get_status_display }}</td>
             <td>{{ complaint.created_at|date:"Y-m-d" }}</td>
             <td>{{ complaint.response|default:"Awaiting a response" }}</td>
+            <td>
+              {% if complaint.rating %}
+                {{ complaint.rating }} / 5
+              {% elif complaint.status == "resolved" or complaint.status == "closed" %}
+                <form method="post" action="{% url 'operations:complaint_rate' complaint.pk %}" style="display:inline">
+                  {% csrf_token %}
+                  <input type="number" name="rating" min="1" max="5" required style="width:3em">
+                  <button type="submit">Rate</button>
+                </form>
+              {% else %}
+                -
+              {% endif %}
+            </td>
           </tr>
         {% endfor %}
       </tbody>
