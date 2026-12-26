@@ -48,12 +48,59 @@ MAINTENANCE_ROLES = ("maintenance", "residence_manager", "manager")
 COMPLAINT_ROLES = ("residence_manager", "manager")
 
 
+def _parse_iso_date(value):
+    if not value:
+        return None
+    from datetime import date as date_cls
+
+    try:
+        return date_cls.fromisoformat(value)
+    except ValueError:
+        return None
+
+
 @login_required
 @role_required(*MAINTENANCE_ROLES)
 def report(request):
+    from apps.properties.models import Residence
+
     role_name = getattr(getattr(request.user, "role", None), "name", None)
     include_complaints = request.user.is_superuser or role_name in COMPLAINT_ROLES
-    context = operations_report(include_complaints=include_complaints)
+
+    residence_text = request.GET.get("residence", "").strip()
+    residence_id = int(residence_text) if residence_text.isdigit() else None
+    category_text = request.GET.get("category", "").strip()
+    category_id = int(category_text) if category_text.isdigit() else None
+    urgency = request.GET.get("urgency", "").strip()
+    if urgency not in UrgencyLevel.values:
+        urgency = ""
+    date_from_text = request.GET.get("date_from", "").strip()
+    date_to_text = request.GET.get("date_to", "").strip()
+    date_from = _parse_iso_date(date_from_text)
+    date_to = _parse_iso_date(date_to_text)
+
+    context = operations_report(
+        include_complaints=include_complaints,
+        residence_id=residence_id,
+        category_id=category_id,
+        urgency=urgency or None,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    context.update(
+        {
+            "residences": Residence.objects.order_by("name"),
+            "categories": IncidentCategory.objects.order_by("name"),
+            "urgencies": UrgencyLevel.choices,
+            "selected_residence": str(residence_id) if residence_id is not None else "",
+            "selected_category": str(category_id) if category_id is not None else "",
+            "selected_urgency": urgency,
+            "date_from_text": date_from.isoformat() if date_from else "",
+            "date_to_text": date_to.isoformat() if date_to else "",
+            "invalid_date_from": bool(date_from_text and date_from is None),
+            "invalid_date_to": bool(date_to_text and date_to is None),
+        }
+    )
     return render(request, "operations/report.html", context)
 
 # --------------------------------------------------------------------------- #

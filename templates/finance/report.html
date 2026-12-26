@@ -4,7 +4,18 @@
 <form method="get">
   <label for="as-of">As of</label>
   <input id="as-of" type="date" name="as_of" value="{{ as_of_text }}">
-  <button type="submit">Apply date</button>
+  <label for="residence">Residence</label>
+  <select id="residence" name="residence">
+    <option value="">All residences</option>
+    {% for residence in residences %}
+      <option value="{{ residence.pk }}" {% if selected_residence == residence.pk|stringformat:"s" %}selected{% endif %}>{{ residence.name }}</option>
+    {% endfor %}
+  </select>
+  <label for="date-from">From</label>
+  <input id="date-from" type="date" name="date_from" value="{{ date_from_text }}">
+  <label for="date-to">To</label>
+  <input id="date-to" type="date" name="date_to" value="{{ date_to_text }}">
+  <button type="submit">Apply filters</button>
   <a href="{% url 'finance:report' %}">Clear</a>
 </form>
 {% if invalid_as_of %}
@@ -12,12 +23,31 @@
 {% else %}
   <p>As of {{ as_of }}</p>
 {% endif %}
-<p>The overdue and due-date totals use this date. Payment and deposit totals are ledger totals and are not date-filtered.</p>
+{% if invalid_date_from or invalid_date_to %}
+  <p>One or more invalid range dates were ignored.</p>
+{% endif %}
+<p>The overdue and due-date totals use the "As of" date. Date range filters apply to invoice due dates and payment dates; residence filters scope invoices, deposits, and payment allocations. Deposit totals remain ledger totals for the selected residence.</p>
 
 <section aria-labelledby="invoice-summary">
   <h2 id="invoice-summary">Invoices and balances</h2>
   <p>{{ invoices.invoice_count }} active invoices; billed {{ invoices.billed|floatformat:2 }}; outstanding {{ invoices.outstanding|floatformat:2 }}.</p>
   <p>{{ invoices.overdue_count }} overdue invoices; overdue balance {{ invoices.overdue_balance|floatformat:2 }}.</p>
+  <h3>Billing breakdown</h3>
+  <table>
+    <thead><tr><th>Category</th><th>Amount</th><th>Share</th></tr></thead>
+    <tbody>
+      {% for row in billing_bars %}
+        <tr>
+          <td>{{ row.label }}</td>
+          <td>{{ row.amount|floatformat:2 }}</td>
+          <td style="width:200px">
+            <div style="background:{{ row.color }}; height:10px; width:{{ row.percent }}%"></div>
+            {{ row.percent }}%
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
   <h3>Largest student balances</h3>
   <table>
     <thead><tr><th>Student</th><th>Email</th><th>Balance</th></tr></thead>
@@ -32,7 +62,28 @@
 
 <section aria-labelledby="payment-summary">
   <h2 id="payment-summary">Payments</h2>
-  <p>{{ payments.payment_count }} active payments; received {{ payments.received|floatformat:2 }}; allocated {{ payments.allocated|floatformat:2 }}; unapplied {{ payments.unapplied|floatformat:2 }}. Cancelled payments: {{ payments.cancelled_count }}.</p>
+  {% if payments.residence_filtered %}
+    <p>{{ payments.payment_count }} active payments with allocations to this residence; allocated {{ payments.allocated|floatformat:2 }}.</p>
+    <p>Payments are student-level records, so total received, unapplied cash, and cancelled counts are shown only on the unfiltered report (clear the residence filter to inspect them).</p>
+  {% else %}
+    <p>{{ payments.payment_count }} active payments; received {{ payments.received|floatformat:2 }}; allocated {{ payments.allocated|floatformat:2 }}; unapplied {{ payments.unapplied|floatformat:2 }}. Cancelled payments: {{ payments.cancelled_count }}.</p>
+    <h3>Allocation breakdown</h3>
+    <table>
+      <thead><tr><th>Category</th><th>Amount</th><th>Share</th></tr></thead>
+      <tbody>
+        {% for row in payment_bars %}
+          <tr>
+            <td>{{ row.label }}</td>
+            <td>{{ row.amount|floatformat:2 }}</td>
+            <td style="width:200px">
+              <div style="background:{{ row.color }}; height:10px; width:{{ row.percent }}%"></div>
+              {{ row.percent }}%
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
   <ul>{% for payment in recent_payments %}<li><a href="{% url 'finance:payment_detail' payment.pk %}">{{ payment.reference }}</a> — {{ payment.student.user.get_full_name|default:payment.student.user.email }}, {{ payment.amount|floatformat:2 }}, {{ payment.paid_on }}</li>
     {% empty %}<li>No payments recorded.</li>{% endfor %}</ul>
 </section>

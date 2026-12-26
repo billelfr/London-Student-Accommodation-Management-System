@@ -37,29 +37,65 @@ def requests_with_deadline():
     )
 
 
-def operations_report(*, now=None, include_complaints=True):
-    """Return active request, work-order, and optionally complaint summaries."""
+def _with_percent(rows, total):
+    return [
+        {**row, "percent": round(100 * row["count"] / total) if total else 0}
+        for row in rows
+    ]
+
+
+def operations_report(
+    *,
+    now=None,
+    include_complaints=True,
+    residence_id=None,
+    category_id=None,
+    urgency=None,
+    date_from=None,
+    date_to=None,
+):
+    """Return active request, work-order, and optionally complaint summaries.
+
+    Optional filters:
+    - ``residence_id`` filters maintenance requests, work orders, and complaints.
+    - ``category_id`` and ``urgency`` filter maintenance requests and work orders.
+    - ``date_from`` / ``date_to`` filter requests and complaints by ``created_at`` date.
+    """
     now = now or timezone.now()
     active_requests = requests_with_deadline().filter(status__in=OPEN_STATUSES)
+    if residence_id is not None:
+        active_requests = active_requests.filter(residence_id=residence_id)
+    if category_id is not None:
+        active_requests = active_requests.filter(category_id=category_id)
+    if urgency:
+        active_requests = active_requests.filter(urgency=urgency)
+    if date_from is not None:
+        active_requests = active_requests.filter(created_at__date__gte=date_from)
+    if date_to is not None:
+        active_requests = active_requests.filter(created_at__date__lte=date_to)
+
+    open_count = active_requests.count()
     overdue_requests = active_requests.filter(deadline__lt=now)
+    by_status = list(
+        active_requests.values("status")
+        .annotate(count=Count("pk"))
+        .order_by("status")
+    )
+    by_urgency = list(
+        active_requests.values("urgency")
+        .annotate(count=Count("pk"))
+        .order_by("urgency")
+    )
     request_summary = {
-        "open_count": active_requests.count(),
+        "open_count": open_count,
         "overdue_count": overdue_requests.count(),
         "unassigned_count": active_requests.filter(work_orders__isnull=True).count(),
-        "by_status": list(
-            active_requests.values("status")
-            .annotate(count=Count("pk"))
-            .order_by("status")
-        ),
-        "by_urgency": list(
-            active_requests.values("urgency")
-            .annotate(count=Count("pk"))
-            .order_by("urgency")
-        ),
+        "by_status": _with_percent(by_status, open_count),
+        "by_urgency": _with_percent(by_urgency, open_count),
     }
 
     active_work_orders = WorkOrder.objects.filter(
-        request__status__in=OPEN_STATUSES,
+        request__in=active_requests,
         work_done="",
     )
     overdue_work_orders = active_work_orders.filter(
@@ -77,20 +113,31 @@ def operations_report(*, now=None, include_complaints=True):
     complaint_summary = None
     if include_complaints:
         complaints = Complaint.objects.select_related("residence", "type")
+        if residence_id is not None:
+            complaints = complaints.filter(residence_id=residence_id)
+        if date_from is not None:
+            complaints = complaints.filter(created_at__date__gte=date_from)
+        if date_to is not None:
+            complaints = complaints.filter(created_at__date__lte=date_to)
+
+        total_complaints = complaints.count()
         open_complaints = complaints.exclude(status__in=TERMINAL_STATUSES)
+        open_complaints_count = open_complaints.count()
+        complaint_by_status = list(
+            complaints.values("status")
+            .annotate(count=Count("pk"))
+            .order_by("status")
+        )
+        complaint_by_type = list(
+            open_complaints.values("type__name")
+            .annotate(count=Count("pk"))
+            .order_by("type__name")
+        )
         complaint_summary = {
-            "total_count": complaints.count(),
-            "open_count": open_complaints.count(),
-            "by_status": list(
-                complaints.values("status")
-                .annotate(count=Count("pk"))
-                .order_by("status")
-            ),
-            "by_type": list(
-                open_complaints.values("type__name")
-                .annotate(count=Count("pk"))
-                .order_by("type__name")
-            ),
+            "total_count": total_complaints,
+            "open_count": open_complaints_count,
+            "by_status": _with_percent(complaint_by_status, total_complaints),
+            "by_type": _with_percent(complaint_by_type, open_complaints_count),
             "oldest_open": open_complaints.order_by("created_at", "pk")[:10],
         }
 

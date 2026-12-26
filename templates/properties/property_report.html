@@ -34,14 +34,40 @@
     <dd>{{ occupied_count }}</dd>
     <dt>Neither available nor occupied</dt>
     <dd>{{ neither_available_nor_occupied_count }}</dd>
+    <dt>Occupancy rate (confirmed bookings / lettable rooms)</dt>
+    <dd>{% if occupancy_rate is None %}n/a{% else %}{{ occupancy_rate }}% ({{ occupied_lettable_count }} / {{ lettable_count }}){% endif %}</dd>
   </dl>
   <p>These categories reconcile to total inventory. The residual includes offered rooms, maintenance or other unavailability, and rooms whose availability date has not started.</p>
+  <h3>Occupancy breakdown</h3>
+  <table>
+    <thead><tr><th>Category</th><th>Units</th><th>Share</th></tr></thead>
+    <tbody>
+      {% for row in occupancy_rows %}
+        <tr>
+          <td>{{ row.label }}</td>
+          <td>{{ row.count }}</td>
+          <td style="width:200px">
+            <div style="background:{{ row.color }}; height:10px; width:{{ row.percent }}%"></div>
+            {{ row.percent }}%
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
   {% if inventory_by_status %}
+    <h3>Units by status</h3>
     <table>
-      <thead><tr><th>Status</th><th>Units</th></tr></thead>
+      <thead><tr><th>Status</th><th>Units</th><th>Share</th></tr></thead>
       <tbody>
         {% for row in inventory_by_status %}
-          <tr><td>{{ row.label }}</td><td>{{ row.count }}</td></tr>
+          <tr>
+            <td>{{ row.label }}</td>
+            <td>{{ row.count }}</td>
+            <td style="width:200px">
+              <div style="background:#73b; height:10px; width:{{ row.percent }}%"></div>
+              {{ row.percent }}%
+            </td>
+          </tr>
         {% endfor %}
       </tbody>
     </table>

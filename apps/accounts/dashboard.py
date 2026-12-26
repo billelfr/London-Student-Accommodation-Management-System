@@ -10,6 +10,7 @@ from apps.finance.reporting import invoices_with_totals
 from apps.operations.models import Complaint, Favourite, MaintenanceRequest, Message, RequestStatus
 from apps.operations.reporting import requests_with_deadline
 from apps.properties.models import Accommodation, UnitStatus
+from apps.properties.services import occupancy_summary
 from apps.students.models import Application, ApplicationStatus
 from apps.students.services import get_or_create_student_profile
 
@@ -225,14 +226,17 @@ def _residence_kpis(today, now):
     overdue_count = sum(
         1 for req in open_requests if req.deadline and req.deadline < now
     )
+    all_rooms = Accommodation.objects.all()
+    occupancy = occupancy_summary(all_rooms, today)
     return {
-        "occupied_rooms": Accommodation.objects.filter(
-            status=UnitStatus.OCCUPIED
-        ).count(),
-        "available_rooms": Accommodation.objects.filter(
+        "total_rooms": all_rooms.count(),
+        "lettable_rooms": occupancy["lettable_count"],
+        "occupied_rooms": occupancy["occupied_lettable_count"],
+        "occupancy_rate": occupancy["occupancy_rate"],
+        "available_rooms": all_rooms.filter(
             status=UnitStatus.AVAILABLE
         ).count(),
-        "unavailable_rooms": Accommodation.objects.filter(
+        "unavailable_rooms": all_rooms.filter(
             status__in=(UnitStatus.MAINTENANCE, UnitStatus.UNAVAILABLE)
         ).count(),
         "scheduled_arrivals": Booking.objects.filter(
