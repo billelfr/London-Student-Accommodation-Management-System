@@ -80,6 +80,12 @@ class BackendEndToEndTests(TestCase):
             Residence.objects.count(),
             Accommodation.objects.count(),
             Message.objects.count(),
+            Application.objects.count(),
+            MaintenanceRequest.objects.count(),
+            Complaint.objects.count(),
+            Invoice.objects.count(),
+            Payment.objects.count(),
+            Deposit.objects.count(),
         )
         call_command("seed_demo", verbosity=0)
         after = (
@@ -87,8 +93,17 @@ class BackendEndToEndTests(TestCase):
             Residence.objects.count(),
             Accommodation.objects.count(),
             Message.objects.count(),
+            Application.objects.count(),
+            MaintenanceRequest.objects.count(),
+            Complaint.objects.count(),
+            Invoice.objects.count(),
+            Payment.objects.count(),
+            Deposit.objects.count(),
         )
         self.assertEqual(before, after)
+        self.assertGreaterEqual(MaintenanceRequest.objects.count(), 1)
+        self.assertGreaterEqual(Invoice.objects.count(), 1)
+        self.assertGreaterEqual(Application.objects.count(), 1)
 
     def test_role_dashboards_favourites_and_messages(self):
         student = self._user("student@demo.lsl")
@@ -97,7 +112,7 @@ class BackendEndToEndTests(TestCase):
         response = self.client.get(reverse("home"))
         self.assertEqual(response.status_code, 200)
         self.assertIn("student_kpis", response.context)
-        self.assertEqual(response.context["unread_messages_count"], 1)
+        self.assertGreaterEqual(response.context["unread_messages_count"], 1)
 
         # Pin two shortcuts, reorder, remove one
         self.client.post(
@@ -140,17 +155,20 @@ class BackendEndToEndTests(TestCase):
         )
 
         # Messages inbox and reading marks message as read
-        msg = Message.objects.get(recipient=student)
+        msg = Message.objects.get(
+            recipient=student, subject="Welcome to London Student Living"
+        )
         self.assertIsNone(msg.read_at)
         resp = self.client.get(reverse("operations:message_detail", args=[msg.pk]))
         self.assertEqual(resp.status_code, 200)
         msg.refresh_from_db()
         self.assertIsNotNone(msg.read_at)
 
-        # Staff dashboards expose their role KPIs
+        # Staff dashboards expose their role KPIs (including with open maintenance)
         for email, expected_key in (
             ("officer@demo.lsl", "officer_kpis"),
             ("residence@demo.lsl", "residence_kpis"),
+            ("maintenance@demo.lsl", "residence_kpis"),
             ("finance@demo.lsl", "finance_kpis"),
             ("manager@demo.lsl", "finance_kpis"),
         ):

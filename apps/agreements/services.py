@@ -183,6 +183,8 @@ def record_right_to_rent_check(
 ):
     if not agreement.occupants.filter(student=student).exists():
         raise ValidationError("Right-to-rent checks must belong to an agreement occupant.")
+    if evidence is not None and evidence.student_id != student.pk:
+        raise ValidationError("Evidence document must belong to the selected student.")
     with transaction.atomic():
         check = RightToRentCheck.objects.create(
             agreement=agreement,

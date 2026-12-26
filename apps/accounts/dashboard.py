@@ -5,8 +5,8 @@ from django.db.models import Sum
 from django.utils import timezone
 
 from apps.bookings.models import Booking, BookingStatus
-from apps.finance.models import Invoice, Payment
-from apps.finance.services import invoice_outstanding
+from apps.finance.models import Payment
+from apps.finance.reporting import invoices_with_totals
 from apps.operations.models import Complaint, Favourite, MaintenanceRequest, Message, RequestStatus
 from apps.operations.reporting import requests_with_deadline
 from apps.properties.models import Accommodation, UnitStatus
@@ -163,9 +163,11 @@ def available_features_for_user(user):
 
 
 def _finance_kpis(today):
-    live_issued = Invoice.objects.filter(
-        is_cancelled=False, issued_at__isnull=False
-    ).select_related("agreement__booking")
+    live_issued = (
+        invoices_with_totals()
+        .filter(is_cancelled=False, issued_at__isnull=False)
+        .values("due_date", "balance")
+    )
     upcoming_cutoff = today + timedelta(days=14)
     unpaid_count = 0
     overdue_count = 0
@@ -173,13 +175,13 @@ def _finance_kpis(today):
     total_outstanding = Decimal("0.00")
 
     for inv in live_issued:
-        bal = invoice_outstanding(inv)
+        bal = inv["balance"]
         if bal > 0:
             unpaid_count += 1
             total_outstanding += bal
-            if inv.due_date < today:
+            if inv["due_date"] < today:
                 overdue_count += 1
-            elif inv.due_date <= upcoming_cutoff:
+            elif inv["due_date"] <= upcoming_cutoff:
                 upcoming_due_count += 1
 
     month_start = today.replace(day=1)
@@ -221,7 +223,7 @@ def _residence_kpis(today, now):
     next_week = today + timedelta(days=7)
     open_requests = requests_with_deadline().filter(status__in=OPEN_REQUEST_STATUSES)
     overdue_count = sum(
-        1 for req in open_requests if req.deadline_at and req.deadline_at < now
+        1 for req in open_requests if req.deadline and req.deadline < now
     )
     return {
         "occupied_rooms": Accommodation.objects.filter(
@@ -263,19 +265,22 @@ def _student_kpis(user):
         .order_by("-start_date")
         .first()
     )
-    issued_invoices = Invoice.objects.filter(
-        agreement__booking__student=student,
-        is_cancelled=False,
-        issued_at__isnull=False,
-    ).order_by("due_date")
+    issued_invoices = (
+        invoices_with_totals()
+        .filter(
+            agreement__booking__student=student,
+            is_cancelled=False,
+            issued_at__isnull=False,
+            balance__gt=0,
+        )
+        .order_by("due_date")
+    )
     upcoming_invoices = []
     student_balance = Decimal("0.00")
     for inv in issued_invoices:
-        bal = invoice_outstanding(inv)
-        if bal > 0:
-            student_balance += bal
-            if len(upcoming_invoices) < 5:
-                upcoming_invoices.append({"invoice": inv, "balance": bal})
+        student_balance += inv.balance
+        if len(upcoming_invoices) < 5:
+            upcoming_invoices.append({"invoice": inv, "balance": inv.balance})
 
     ongoing_requests = (
         MaintenanceRequest.objects.filter(

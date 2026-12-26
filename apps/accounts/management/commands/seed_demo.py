@@ -2,12 +2,39 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.utils import timezone
 
 from apps.accounts.models import Role
-from apps.operations.models import ComplaintType, IncidentCategory, Message
+from apps.agreements.models import InspectionKind, RightToRentCheck
+from apps.agreements.services import (
+    accept_agreement,
+    create_agreement,
+    record_inspection,
+    record_right_to_rent_check,
+    send_agreement,
+)
+from apps.bookings.services import confirm, create_offer
+from apps.finance.models import Deposit, Payment
+from apps.finance.services import (
+    allocate_payment,
+    generate_invoices,
+    invoice_outstanding,
+    record_deposit_receipt,
+)
+from apps.operations.models import (
+    Complaint,
+    ComplaintType,
+    IncidentCategory,
+    MaintenanceRequest,
+    Message,
+    RequestStatus,
+    UrgencyLevel,
+)
+from apps.operations.services import create_work_order, triage_maintenance_request
 from apps.properties.models import (
     Accommodation,
     AccommodationType,
@@ -21,7 +48,25 @@ from apps.properties.models import (
     SharedFacility,
     UnitStatus,
 )
-from apps.students.models import AcademicPeriod, Guarantor, Student, University
+from apps.students.models import (
+    AcademicPeriod,
+    Application,
+    ApplicationStatus,
+    CheckStatus,
+    DocumentType,
+    Guarantor,
+    Student,
+    University,
+)
+from apps.students.services import (
+    add_application_choice,
+    attach_guarantor_to_application,
+    decide_application,
+    review_application_guarantor,
+    review_document,
+    submit_application,
+    upload_document,
+)
 
 
 DEMO_PASSWORD = "DemoPassword123!"
@@ -52,10 +97,10 @@ class Command(BaseCommand):
             return user
 
         manager = ensure_user("manager@demo.lsl", "Maya", "Manager", "manager")
-        ensure_user("officer@demo.lsl", "Oliver", "Officer", "accommodation_officer")
+        officer = ensure_user("officer@demo.lsl", "Oliver", "Officer", "accommodation_officer")
         res_mgr = ensure_user("residence@demo.lsl", "Rachel", "Residence", "residence_manager")
-        ensure_user("finance@demo.lsl", "Felix", "Finance", "finance")
-        ensure_user("maintenance@demo.lsl", "Martin", "Maintenance", "maintenance")
+        finance_user = ensure_user("finance@demo.lsl", "Felix", "Finance", "finance")
+        maint_user = ensure_user("maintenance@demo.lsl", "Martin", "Maintenance", "maintenance")
         ensure_user("reception@demo.lsl", "Rita", "Reception", "reception")
         student_user = ensure_user("student@demo.lsl", "Sam", "Student", "student")
 
@@ -98,7 +143,7 @@ class Command(BaseCommand):
                 "emergency_relation": "Parent",
             },
         )
-        Guarantor.objects.get_or_create(
+        guarantor, _ = Guarantor.objects.get_or_create(
             student=student,
             full_name="Claire Student",
             defaults={
@@ -228,6 +273,164 @@ class Command(BaseCommand):
                 "body": "Welcome! Complete your profile and submit an accommodation application to get started.",
             },
         )
+
+        # Seed a representative end-to-end lifecycle on CAM-102 so dashboards
+        # and reports show live data immediately after seeding (leaving CAM-101
+        # available for fresh walkthroughs and end-to-end tests).
+        if not Application.objects.filter(student=student, academic_period=period).exists():
+            studio_room = Accommodation.objects.get(code="CAM-102")
+            app = Application.objects.create(
+                student=student,
+                academic_period=period,
+                arrival_date=date(2026, 9, 15),
+                end_date=date(2027, 6, 30),
+                max_budget=Decimal("400.00"),
+                status=ApplicationStatus.DRAFT,
+            )
+            add_application_choice(
+                app, choice_rank=1, type=studio_room.type, residence=camden
+            )
+            guarantor_link = attach_guarantor_to_application(app, guarantor)
+            passport_doc = upload_document(
+                student,
+                application=app,
+                doc_type=DocumentType.PASSPORT,
+                uploaded_file=SimpleUploadedFile("demo_passport.txt", b"demo-passport"),
+            )
+            enrol_doc = upload_document(
+                student,
+                application=app,
+                doc_type=DocumentType.PROOF_OF_ENROLMENT,
+                uploaded_file=SimpleUploadedFile("demo_enrolment.txt", b"demo-enrolment"),
+            )
+            gid_doc = upload_document(
+                student,
+                application=app,
+                guarantor=guarantor,
+                doc_type=DocumentType.GUARANTOR_ID,
+                uploaded_file=SimpleUploadedFile("demo_gid.txt", b"demo-gid"),
+            )
+            submit_application(app, actor=student_user)
+            decide_application(
+                app, status=ApplicationStatus.UNDER_REVIEW, staff_user=officer
+            )
+            review_document(
+                passport_doc, staff_user=officer, status=CheckStatus.ACCEPTED
+            )
+            review_document(
+                enrol_doc, staff_user=officer, status=CheckStatus.ACCEPTED
+            )
+            review_document(gid_doc, staff_user=officer, status=CheckStatus.ACCEPTED)
+            review_application_guarantor(
+                guarantor_link, staff_user=officer, status=CheckStatus.ACCEPTED
+            )
+            decide_application(
+                app, status=ApplicationStatus.ACCEPTED, staff_user=officer
+            )
+
+            booking = create_offer(
+                app,
+                studio_room,
+                start_date=date(2026, 9, 15),
+                end_date=date(2027, 6, 30),
+                expires_in_days=14,
+                actor=officer,
+            )
+            confirm(booking, actor=student_user)
+            agreement = create_agreement(booking, actor=officer)
+            send_agreement(agreement, actor=officer)
+            accept_agreement(agreement, actor=student_user)
+
+            if not RightToRentCheck.objects.filter(
+                agreement=agreement, student=student
+            ).exists():
+                record_right_to_rent_check(
+                    agreement,
+                    student=student,
+                    actor=officer,
+                    check_date=date(2026, 9, 14),
+                    method="Share code",
+                    result="Passed",
+                    evidence=passport_doc,
+                )
+
+            record_inspection(
+                booking,
+                kind=InspectionKind.CHECK_IN,
+                actor=officer,
+                keys_count=1,
+                access_card_ref="CARD-102",
+                items=[{"item_name": "Desk", "item_condition": "good"}],
+            )
+
+            deposit, _ = Deposit.objects.get_or_create(
+                booking=booking,
+                defaults={"amount_required": Decimal("500.00")},
+            )
+            if deposit.amount_received is None:
+                record_deposit_receipt(
+                    deposit,
+                    amount=Decimal("500.00"),
+                    received_on=date(2026, 9, 15),
+                    actor=finance_user,
+                )
+
+            created_invoices = generate_invoices(
+                agreement, through_date=date(2026, 9, 29), actor=finance_user
+            )
+            for inv in created_invoices:
+                inv.issued_at = timezone.now()
+                inv.save(update_fields=["issued_at"])
+            if created_invoices:
+                first_inv = created_invoices[0]
+                due = invoice_outstanding(first_inv)
+                if due > 0 and not Payment.objects.filter(
+                    receipt_number="RCPT-SEED-001"
+                ).exists():
+                    payment = Payment.objects.create(
+                        student=student,
+                        recorded_by=finance_user,
+                        paid_on=date(2026, 9, 16),
+                        amount=due,
+                        method="bank_transfer",
+                        reference="SEED-TRANSFER-1",
+                        receipt_number="RCPT-SEED-001",
+                    )
+                    allocate_payment(
+                        payment, [(first_inv, due)], actor=finance_user
+                    )
+
+        if not MaintenanceRequest.objects.filter(
+            request_number="MR-SEED-001"
+        ).exists():
+            plumbing = IncidentCategory.objects.get(name="Plumbing")
+            studio_room = Accommodation.objects.get(code="CAM-102")
+            mr = MaintenanceRequest.objects.create(
+                request_number="MR-SEED-001",
+                student=student,
+                residence=camden,
+                accommodation=studio_room,
+                category=plumbing,
+                description="Slow drain in bathroom sink.",
+                urgency=UrgencyLevel.MEDIUM,
+                status=RequestStatus.NEW,
+            )
+            triage_maintenance_request(
+                mr, status=RequestStatus.TO_ASSESS, actor=res_mgr
+            )
+            create_work_order(mr, technician=maint_user, actor=res_mgr)
+
+        if not Complaint.objects.filter(
+            student=student, description="Evening noise near the main stairwell."
+        ).exists():
+            noise_type = ComplaintType.objects.get(name="Noise")
+            Complaint.objects.create(
+                student=student,
+                residence=camden,
+                type=noise_type,
+                description="Evening noise near the main stairwell.",
+                status=RequestStatus.NEW,
+            )
 
         self.stdout.write(
             self.style.SUCCESS(

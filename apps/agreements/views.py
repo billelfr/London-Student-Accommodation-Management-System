@@ -65,7 +65,8 @@ def agreement_create(request, booking_pk):
                     occupants=form.cleaned_data["occupants"],
                 )
             except ValidationError as exc:
-                form.add_error(None, exc.message)
+                for message in exc.messages:
+                    form.add_error(None, message)
             else:
                 messages.success(request, f"Agreement version {agreement.version} created.")
                 return redirect("agreements:detail", pk=agreement.pk)
@@ -178,7 +179,8 @@ def inspection_create(request, booking_pk, kind):
                     **form.cleaned_data,
                 )
             except ValidationError as exc:
-                form.add_error(None, exc.message)
+                for message in exc.messages:
+                    form.add_error(None, message)
             else:
                 messages.success(request, f"{kind.replace('_', '-').title()} inspection recorded.")
                 return redirect("agreements:booking_agreements", booking_pk=booking.pk)
@@ -229,7 +231,8 @@ def right_to_rent_create(request, pk):
                     **form.cleaned_data,
                 )
             except ValidationError as exc:
-                form.add_error(None, exc.message)
+                for message in exc.messages:
+                    form.add_error(None, message)
             else:
                 messages.success(request, "Right to Rent check recorded.")
                 return redirect("agreements:detail", pk=agreement.pk)

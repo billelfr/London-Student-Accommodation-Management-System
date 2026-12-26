@@ -1,13 +1,37 @@
 """Minimal zero-dependency PDF 1.4 generator for invoices and payment receipts."""
 
+import textwrap
+
 
 def _escape_pdf_text(text):
-    cleaned = str(text).encode("latin-1", errors="replace").decode("latin-1")
+    cleaned = str(text).encode("cp1252", errors="replace").decode("cp1252")
     return cleaned.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+def _wrap_lines(lines, width=85):
+    wrapped = []
+    for raw_line in lines:
+        text = str(raw_line)
+        if not text:
+            wrapped.append("")
+            continue
+        for paragraph in text.splitlines() or [""]:
+            if not paragraph:
+                wrapped.append("")
+            else:
+                wrapped.extend(
+                    textwrap.wrap(
+                        paragraph,
+                        width=width,
+                        break_long_words=True,
+                        break_on_hyphens=False,
+                    )
+                )
+    return wrapped
+
+
 def render_text_pdf(title, lines):
-    """Build a valid multi-page A4 PDF document with Helvetica text."""
+    """Build a valid multi-page A4 PDF document with Helvetica text (WinAnsiEncoding)."""
     page_width = 595
     page_height = 842
     margin_x = 50
@@ -15,7 +39,11 @@ def render_text_pdf(title, lines):
     line_height = 16
     lines_per_page = 42
 
-    chunks = [lines[i : i + lines_per_page] for i in range(0, len(lines), lines_per_page)] or [[]]
+    wrapped_lines = _wrap_lines(lines)
+    chunks = [
+        wrapped_lines[i : i + lines_per_page]
+        for i in range(0, len(wrapped_lines), lines_per_page)
+    ] or [[]]
 
     objects = []
 
@@ -26,10 +54,10 @@ def render_text_pdf(title, lines):
     catalog_id = add_object(b"")  # placeholder
     pages_id = add_object(b"")  # placeholder
     font_regular_id = add_object(
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
     )
     font_bold_id = add_object(
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
     )
 
     page_ids = []
@@ -49,7 +77,7 @@ def render_text_pdf(title, lines):
             commands.append(f"({_escape_pdf_text(line)}) Tj")
             commands.append(f"0 -{line_height} Td")
         commands.append("ET")
-        stream_bytes = "\n".join(commands).encode("latin-1")
+        stream_bytes = "\n".join(commands).encode("cp1252", errors="replace")
         content_id = add_object(
             f"<< /Length {len(stream_bytes)} >>\nstream\n".encode("latin-1")
             + stream_bytes
