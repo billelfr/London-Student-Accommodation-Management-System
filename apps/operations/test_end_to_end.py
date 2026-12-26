@@ -406,9 +406,15 @@ class BackendEndToEndTests(TestCase):
         res_kpis = home_resp.context["residence_kpis"]
         self.assertEqual(res_kpis["total_rooms"], 3)
         self.assertIn("occupancy_rate", res_kpis)
+        self.assertIn("lettable_rooms", res_kpis)
 
-        # Property report occupancy rate and chart rows
+        # Property report occupancy rate matches dashboard for the same date
         self.client.force_login(self._user("officer@demo.lsl"))
+        prop_today = self.client.get(reverse("properties:property_report"))
+        self.assertEqual(prop_today.status_code, 200)
+        self.assertEqual(
+            prop_today.context["occupancy_rate"], res_kpis["occupancy_rate"]
+        )
         prop_resp = self.client.get(
             reverse("properties:property_report"), {"as_of": "2026-09-20"}
         )
@@ -417,8 +423,15 @@ class BackendEndToEndTests(TestCase):
         self.assertEqual(len(prop_resp.context["occupancy_rows"]), 3)
         self.assertContains(prop_resp, "Occupancy rate")
 
-        # Finance report filters and bar chart rows
+        # Finance report unfiltered shows received/unapplied and payment bars
         self.client.force_login(self._user("finance@demo.lsl"))
+        fin_all = self.client.get(reverse("finance:report"))
+        self.assertEqual(fin_all.status_code, 200)
+        self.assertFalse(fin_all.context["payments"]["residence_filtered"])
+        self.assertIsNotNone(fin_all.context["payments"]["received"])
+        self.assertEqual(len(fin_all.context["payment_bars"]), 2)
+
+        # Finance report residence filter reports only attributable allocations
         fin_cam = self.client.get(
             reverse("finance:report"),
             {
@@ -430,7 +443,10 @@ class BackendEndToEndTests(TestCase):
         self.assertEqual(fin_cam.status_code, 200)
         self.assertGreaterEqual(fin_cam.context["invoices"]["invoice_count"], 1)
         self.assertEqual(len(fin_cam.context["billing_bars"]), 3)
-        self.assertEqual(len(fin_cam.context["payment_bars"]), 2)
+        self.assertTrue(fin_cam.context["payments"]["residence_filtered"])
+        self.assertIsNone(fin_cam.context["payments"]["received"])
+        self.assertIsNone(fin_cam.context["payments"]["unapplied"])
+        self.assertEqual(fin_cam.context["payment_bars"], [])
 
         fin_grn = self.client.get(
             reverse("finance:report"), {"residence": greenwich.pk}

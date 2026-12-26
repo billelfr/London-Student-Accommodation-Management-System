@@ -33,6 +33,7 @@ from .services import (
     create_rate,
     create_residence,
     create_unavailability,
+    occupancy_summary,
     update_accommodation,
     update_residence,
 )
@@ -113,9 +114,8 @@ def property_report(request):
     neither_available_nor_occupied_count = (
         inventory_count - available_count - occupied_count
     )
-    occupancy_rate = (
-        round(100 * occupied_count / inventory_count, 1) if inventory_count else None
-    )
+    occupancy = occupancy_summary(accommodations, as_of)
+    occupancy_rate = occupancy["occupancy_rate"]
     for row in inventory_by_status:
         row["percent"] = (
             round(100 * row["count"] / inventory_count) if inventory_count else 0
@@ -162,6 +162,8 @@ def property_report(request):
             "occupied_count": occupied_count,
             "neither_available_nor_occupied_count": neither_available_nor_occupied_count,
             "occupancy_rate": occupancy_rate,
+            "lettable_count": occupancy["lettable_count"],
+            "occupied_lettable_count": occupancy["occupied_lettable_count"],
             "occupancy_rows": occupancy_rows,
             "rate_summary": rate_summary,
             "active_rates": active_rates,

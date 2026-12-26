@@ -74,8 +74,10 @@ def finance_report(*, as_of=None, residence_id=None, date_from=None, date_to=Non
     """Return financial totals from invoice, payment, and deposit ledgers.
 
     When provided:
-    - ``residence_id`` scopes invoices, deposits, deductions, and payments
-      (payments matched via live allocations, deduplicated).
+    - ``residence_id`` scopes invoices, deposits, deductions, and payment
+      allocations. Student-level ``received`` / ``unapplied`` payment totals
+      are only computed unfiltered so split payments are never double-counted
+      and unallocated payments are never hidden.
     - ``date_from`` / ``date_to`` filter invoices by ``due_date`` and payments
       by ``paid_on``. Deposit totals remain ledger totals for the residence.
     """
@@ -137,16 +139,6 @@ def finance_report(*, as_of=None, residence_id=None, date_from=None, date_to=Non
         payment__cancelled_at__isnull=True,
         invoice__is_cancelled=False,
     )
-    if residence_id is not None:
-        active_payments = active_payments.filter(
-            allocations__invoice__agreement__booking__accommodation__floor__building__residence_id=residence_id
-        ).distinct()
-        cancelled_payments = cancelled_payments.filter(
-            allocations__invoice__agreement__booking__accommodation__floor__building__residence_id=residence_id
-        ).distinct()
-        allocations_qs = allocations_qs.filter(
-            invoice__agreement__booking__accommodation__floor__building__residence_id=residence_id
-        )
     if date_from is not None:
         active_payments = active_payments.filter(paid_on__gte=date_from)
         cancelled_payments = cancelled_payments.filter(paid_on__gte=date_from)
@@ -156,23 +148,48 @@ def finance_report(*, as_of=None, residence_id=None, date_from=None, date_to=Non
         cancelled_payments = cancelled_payments.filter(paid_on__lte=date_to)
         allocations_qs = allocations_qs.filter(payment__paid_on__lte=date_to)
 
-    payments_received = active_payments.aggregate(
-        payment_count=Count("pk"),
-        received=Coalesce(Sum("amount"), ZERO, output_field=MONEY),
-    )
-    allocated = allocations_qs.aggregate(
-        total=Coalesce(Sum("amount"), ZERO, output_field=MONEY)
-    )["total"]
-    payments_received["allocated"] = allocated
-    payments_received["unapplied"] = payments_received["received"] - allocated
-    payments_received["cancelled_count"] = cancelled_payments.count()
-    payment_bars = _amount_bars(
-        [
-            ("Allocated", payments_received["allocated"], "#3b7"),
-            ("Unapplied", max(payments_received["unapplied"], Decimal("0.00")), "#b73"),
-        ],
-        payments_received["received"],
-    )
+    if residence_id is not None:
+        # Payments are student-level; only PaymentAllocation rows can be
+        # attributed accurately to a residence. Never sum whole Payment.amount
+        # across residences, because split payments would double-count and
+        # wholly unallocated payments would disappear silently.
+        allocations_qs = allocations_qs.filter(
+            invoice__agreement__booking__accommodation__floor__building__residence_id=residence_id
+        )
+        allocated = allocations_qs.aggregate(
+            total=Coalesce(Sum("amount"), ZERO, output_field=MONEY)
+        )["total"]
+        active_payments = active_payments.filter(
+            allocations__invoice__agreement__booking__accommodation__floor__building__residence_id=residence_id
+        ).distinct()
+        payments_received = {
+            "residence_filtered": True,
+            "payment_count": active_payments.count(),
+            "received": None,
+            "allocated": allocated,
+            "unapplied": None,
+            "cancelled_count": None,
+        }
+        payment_bars = []
+    else:
+        payments_received = active_payments.aggregate(
+            payment_count=Count("pk"),
+            received=Coalesce(Sum("amount"), ZERO, output_field=MONEY),
+        )
+        allocated = allocations_qs.aggregate(
+            total=Coalesce(Sum("amount"), ZERO, output_field=MONEY)
+        )["total"]
+        payments_received["residence_filtered"] = False
+        payments_received["allocated"] = allocated
+        payments_received["unapplied"] = payments_received["received"] - allocated
+        payments_received["cancelled_count"] = cancelled_payments.count()
+        payment_bars = _amount_bars(
+            [
+                ("Allocated", payments_received["allocated"], "#3b7"),
+                ("Unapplied", max(payments_received["unapplied"], Decimal("0.00")), "#b73"),
+            ],
+            payments_received["received"],
+        )
 
     deposits = Deposit.objects.all()
     deductions = DepositDeduction.objects.all()

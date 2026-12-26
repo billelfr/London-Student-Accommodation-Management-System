@@ -26,7 +26,7 @@
       <section>
         <h2>Residence &amp; Maintenance Overview</h2>
         <ul>
-          <li>Occupied rooms: <strong>{{ residence_kpis.occupied_rooms }}</strong>{% if residence_kpis.total_rooms %} / {{ residence_kpis.total_rooms }}{% endif %}</li>
+          <li>Occupied rooms (confirmed bookings): <strong>{{ residence_kpis.occupied_rooms }}</strong>{% if residence_kpis.lettable_rooms %} / {{ residence_kpis.lettable_rooms }} lettable{% endif %}</li>
           <li>Occupancy rate: <strong>{% if residence_kpis.occupancy_rate is None %}n/a{% else %}{{ residence_kpis.occupancy_rate }}%{% endif %}</strong></li>
           <li>Available rooms: <strong>{{ residence_kpis.available_rooms }}</strong></li>
           <li>Unavailable / maintenance rooms: <strong>{{ residence_kpis.unavailable_rooms }}</strong></li>

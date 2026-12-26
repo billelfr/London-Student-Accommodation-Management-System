@@ -95,6 +95,44 @@ def available_accommodation_ids(
     return candidate_ids - booked_ids - unavailable_ids
 
 
+def occupancy_summary(accommodations, as_of):
+    """Canonical booking-based occupancy summary for ``accommodations`` on ``as_of``.
+
+    - Numerator: distinct lettable rooms covered by a ``CONFIRMED`` booking with
+      ``start_date <= as_of < end_date``.
+    - Denominator: lettable rooms (*chambres exploitables*), excluding units in
+      ``MAINTENANCE`` or ``UNAVAILABLE`` status.
+
+    Shared by both the role dashboard and the property report so the two pages
+    cannot diverge.
+    """
+    lettable = accommodations.exclude(
+        status__in=(UnitStatus.MAINTENANCE, UnitStatus.UNAVAILABLE)
+    )
+    lettable_count = lettable.count()
+    occupied_lettable_count = (
+        Booking.objects.filter(
+            accommodation__in=lettable,
+            status=BookingStatus.CONFIRMED,
+            start_date__lte=as_of,
+            end_date__gt=as_of,
+        )
+        .values("accommodation_id")
+        .distinct()
+        .count()
+    )
+    occupancy_rate = (
+        round(100 * occupied_lettable_count / lettable_count, 1)
+        if lettable_count
+        else None
+    )
+    return {
+        "lettable_count": lettable_count,
+        "occupied_lettable_count": occupied_lettable_count,
+        "occupancy_rate": occupancy_rate,
+    }
+
+
 def is_available(accommodation, start_date, end_date, *, exclude_booking_id=None) -> bool:
     """Return True if accommodation has no blocker during ``[start_date, end_date)``.
 

@@ -34,8 +34,8 @@
     <dd>{{ occupied_count }}</dd>
     <dt>Neither available nor occupied</dt>
     <dd>{{ neither_available_nor_occupied_count }}</dd>
-    <dt>Occupancy rate</dt>
-    <dd>{% if occupancy_rate is None %}n/a{% else %}{{ occupancy_rate }}%{% endif %}</dd>
+    <dt>Occupancy rate (confirmed bookings / lettable rooms)</dt>
+    <dd>{% if occupancy_rate is None %}n/a{% else %}{{ occupancy_rate }}% ({{ occupied_lettable_count }} / {{ lettable_count }}){% endif %}</dd>
   </dl>
   <p>These categories reconcile to total inventory. The residual includes offered rooms, maintenance or other unavailability, and rooms whose availability date has not started.</p>
   <h3>Occupancy breakdown</h3>
