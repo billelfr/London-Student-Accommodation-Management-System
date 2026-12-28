@@ -1,0 +1,20 @@
+{# Usage: {% include "includes/page_header.html" with title="Accounts" back_url=url back_label="Back to list" meta="27 Dec 2026" badge_label="Issued" badge_tone="gold" %} #}
+<header class="page-header">
+  <div class="page-header__left">
+    {% if back_url %}
+      <a class="page-header__back no-print" href="{{ back_url }}">
+        <span aria-hidden="true">&larr;</span>
+        <span>{{ back_label|default:"Back" }}</span>
+      </a>
+    {% endif %}
+    <div class="page-header__title-row">
+      <h1 class="page-header__title">{{ title }}</h1>
+      {% if badge_label %}
+        {% include "includes/status_badge.html" with label=badge_label tone=badge_tone %}
+      {% endif %}
+    </div>
+  </div>
+  {% if meta %}
+    <div class="page-header__meta">{{ meta }}</div>
+  {% endif %}
+</header>

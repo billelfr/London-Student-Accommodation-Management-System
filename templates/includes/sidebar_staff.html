@@ -1,0 +1,125 @@
+{% load static %}
+<aside id="portal-sidebar" class="sidebar no-print" data-sidebar aria-label="Staff navigation">
+  <div class="sidebar__header">
+    <a class="brand" href="{% url 'home' %}">
+      <img class="brand__mark" src="{% static 'img/parlour-mark.png' %}" alt="" width="32" height="32">
+      <span>Parlour</span>
+    </a>
+  </div>
+
+  <nav class="sidebar__nav" aria-label="Staff portal menu">
+    {% with url_name=request.resolver_match.url_name app_name=request.resolver_match.app_name %}
+      <div class="sidebar__group">
+        <span class="sidebar__group-label">Overview</span>
+        <a class="sidebar__link {% if url_name == 'home' %}is-active{% endif %}" href="{% url 'home' %}">
+          <span>Home</span>
+        </a>
+        <a class="sidebar__link {% if app_name == 'operations' and 'message' in url_name %}is-active{% endif %}" href="{% url 'operations:message_list' %}">
+          <span>Messages</span>
+          {% if unread_messages_count %}
+            <span class="sidebar__badge">{{ unread_messages_count }}</span>
+          {% endif %}
+        </a>
+      </div>
+
+      {% if user.is_superuser or user.role and user.role.name == 'accommodation_officer' or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
+        <div class="sidebar__group">
+          <span class="sidebar__group-label">Admissions</span>
+          <a class="sidebar__link {% if app_name == 'students' and url_name == 'student_list' %}is-active{% endif %}" href="{% url 'students:student_list' %}">
+            <span>Students</span>
+          </a>
+          <a class="sidebar__link {% if app_name == 'students' and 'staff_application' in url_name %}is-active{% endif %}" href="{% url 'students:staff_application_list' %}">
+            <span>Applications</span>
+          </a>
+          <a class="sidebar__link {% if app_name == 'bookings' %}is-active{% endif %}" href="{% url 'bookings:booking_list' %}">
+            <span>Bookings</span>
+          </a>
+          <a class="sidebar__link {% if app_name == 'agreements' %}is-active{% endif %}" href="{% url 'agreements:list' %}">
+            <span>Agreements</span>
+          </a>
+        </div>
+
+        <div class="sidebar__group">
+          <span class="sidebar__group-label">Properties</span>
+          <a class="sidebar__link {% if app_name == 'properties' and 'residence' in url_name %}is-active{% endif %}" href="{% url 'properties:residence_list' %}">
+            <span>Residences</span>
+          </a>
+          <a class="sidebar__link {% if app_name == 'properties' and 'accommodation' in url_name %}is-active{% endif %}" href="{% url 'properties:accommodation_list' %}">
+            <span>Accommodations</span>
+          </a>
+          <a class="sidebar__link {% if app_name == 'properties' and 'rate' in url_name %}is-active{% endif %}" href="{% url 'properties:rate_list' %}">
+            <span>Rates</span>
+          </a>
+        </div>
+      {% endif %}
+
+      {% if user.is_superuser or user.role and user.role.name == 'finance' or user.role and user.role.name == 'manager' %}
+        <div class="sidebar__group">
+          <span class="sidebar__group-label">Finance</span>
+          <a class="sidebar__link {% if app_name == 'finance' and 'invoice' in url_name %}is-active{% endif %}" href="{% url 'finance:invoice_list' %}">
+            <span>Invoices</span>
+          </a>
+          <a class="sidebar__link {% if app_name == 'finance' and 'payment' in url_name %}is-active{% endif %}" href="{% url 'finance:payment_list' %}">
+            <span>Payments</span>
+          </a>
+          <a class="sidebar__link {% if app_name == 'finance' and 'deposit' in url_name %}is-active{% endif %}" href="{% url 'finance:deposit_list' %}">
+            <span>Deposits</span>
+          </a>
+        </div>
+      {% endif %}
+
+      {% if user.is_superuser or user.role and user.role.name == 'maintenance' or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
+        <div class="sidebar__group">
+          <span class="sidebar__group-label">Operations</span>
+          <a class="sidebar__link {% if app_name == 'operations' and 'request' in url_name %}is-active{% endif %}" href="{% url 'operations:request_list' %}">
+            <span>Maintenance</span>
+          </a>
+          {% if user.is_superuser or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
+            <a class="sidebar__link {% if app_name == 'operations' and 'complaint' in url_name %}is-active{% endif %}" href="{% url 'operations:complaint_list' %}">
+              <span>Complaints</span>
+            </a>
+          {% endif %}
+        </div>
+      {% endif %}
+
+      <div class="sidebar__group">
+        <span class="sidebar__group-label">Reports</span>
+        <div class="sidebar__grid-links">
+          {% if user.is_superuser or user.role and user.role.name == 'accommodation_officer' or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
+            <a class="sidebar__link {% if app_name == 'properties' and url_name == 'property_report' %}is-active{% endif %}" href="{% url 'properties:property_report' %}">Property</a>
+            <a class="sidebar__link {% if app_name == 'students' and url_name == 'application_report' %}is-active{% endif %}" href="{% url 'students:application_report' %}">Applications</a>
+          {% endif %}
+          {% if user.is_superuser or user.role and user.role.name == 'finance' or user.role and user.role.name == 'manager' %}
+            <a class="sidebar__link {% if app_name == 'finance' and url_name == 'report' %}is-active{% endif %}" href="{% url 'finance:report' %}">Finance</a>
+          {% endif %}
+          {% if user.is_superuser or user.role and user.role.name == 'maintenance' or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
+            <a class="sidebar__link {% if app_name == 'operations' and url_name == 'report' %}is-active{% endif %}" href="{% url 'operations:report' %}">Operations</a>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if user.is_superuser or user.role and user.role.name == 'manager' %}
+        <div class="sidebar__group">
+          <span class="sidebar__group-label">Administration</span>
+          <div class="sidebar__grid-links">
+            <a class="sidebar__link {% if app_name == 'accounts' and 'account' in url_name %}is-active{% endif %}" href="{% url 'accounts:account_list' %}">Accounts</a>
+            <a class="sidebar__link {% if app_name == 'accounts' and 'role' in url_name %}is-active{% endif %}" href="{% url 'accounts:role_list' %}">Roles</a>
+          </div>
+        </div>
+      {% endif %}
+    {% endwith %}
+  </nav>
+
+  <div class="sidebar__footer">
+    <div class="sidebar__user">
+      <span class="sidebar__user-email" title="{{ user.email }}">{{ user.email }}</span>
+      <span class="sidebar__user-role">
+        {% if user.is_superuser %}Superuser{% elif user.role %}{{ user.role.name|cut:"_"|title }}{% else %}Staff{% endif %}
+      </span>
+    </div>
+    <form action="{% url 'logout' %}" method="post">
+      {% csrf_token %}
+      <button class="btn btn--secondary btn--full btn--sm" type="submit">Logout</button>
+    </form>
+  </div>
+</aside>

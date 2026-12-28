@@ -1,0 +1,14 @@
+{# Usage: {% include "includes/pagination.html" with page_obj=page_obj %} #}
+{% if page_obj and page_obj.has_other_pages %}
+  <nav class="pagination no-print" aria-label="Pagination">
+    <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+    <div class="pagination__links">
+      {% if page_obj.has_previous %}
+        <a class="btn btn--secondary btn--sm" href="?page={{ page_obj.previous_page_number }}">Previous</a>
+      {% endif %}
+      {% if page_obj.has_next %}
+        <a class="btn btn--secondary btn--sm" href="?page={{ page_obj.next_page_number }}">Next</a>
+      {% endif %}
+    </div>
+  </nav>
+{% endif %}

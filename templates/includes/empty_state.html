@@ -1,0 +1,10 @@
+{# Usage: {% include "includes/empty_state.html" with title="No applications yet" message="Start your first application." cta_url=url cta_label="New application" %} #}
+<div class="empty-state">
+  <h3 class="empty-state__title">{{ title|default:"Nothing to display yet" }}</h3>
+  {% if message %}
+    <p class="text-sm text-muted mb-4">{{ message }}</p>
+  {% endif %}
+  {% if cta_url and cta_label %}
+    <a class="btn btn--primary btn--sm" href="{{ cta_url }}">{{ cta_label }}</a>
+  {% endif %}
+</div>

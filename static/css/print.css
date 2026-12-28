@@ -1,0 +1,68 @@
+/* ==========================================================================
+   Parlour (LSAMS) Print Stylesheet
+   Produces crisp, toner-friendly light paper printouts for queues & invoices
+   ========================================================================== */
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    font-size: 11pt;
+  }
+
+  .sidebar,
+  .mobile-topbar,
+  .sidebar-backdrop,
+  .no-print,
+  .messages,
+  .btn,
+  button,
+  form.filter-bar,
+  .modal {
+    display: none !important;
+  }
+
+  .portal-shell,
+  .portal-main {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  .card,
+  .card--gold,
+  .kpi-strip {
+    background: #ffffff !important;
+    border: 1px solid #d1d5db !important;
+    box-shadow: none !important;
+    color: #111827 !important;
+    break-inside: avoid;
+  }
+
+  h1, h2, h3, h4, p, td, th, span, strong, a {
+    color: #111827 !important;
+  }
+
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  th,
+  td {
+    border-bottom: 1px solid #d1d5db !important;
+    padding: 6px 8px !important;
+  }
+
+  .badge {
+    border: 1px solid #6b7280 !important;
+    background: transparent !important;
+    color: #111827 !important;
+  }
+}

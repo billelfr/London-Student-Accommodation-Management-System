@@ -1,0 +1,3 @@
+{# Usage: {% include "includes/status_badge.html" with label="Accepted" tone="gold" %} #}
+{# Tones: gold | gold-solid | success | danger | slate (default) #}
+<span class="badge {% if tone %}badge--{{ tone }}{% endif %}">{{ label }}</span>

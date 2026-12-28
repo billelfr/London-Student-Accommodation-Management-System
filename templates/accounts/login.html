@@ -1,10 +1,72 @@
-{% extends "base.html" %}
+{% extends "layouts/auth.html" %}
+
+{% block title %}Sign in — Parlour{% endblock %}
+
+{% block auth_tagline %}Calm, dependable hall records for London students and residence teams.{% endblock %}
 
 {% block content %}
-  <h1>Login</h1>
-  <form method="post">
+  <h1 class="auth-card__title">Sign in</h1>
+  <p class="auth-card__subtitle">
+    For students, accommodation officers, residence managers, finance, maintenance, and reception teams.
+  </p>
+
+  <div class="auth-card__divider"></div>
+
+  {% if form.non_field_errors %}
+    <div class="alert alert--error mb-4" role="alert">
+      <div>
+        {% for error in form.non_field_errors %}
+          <div>{{ error }}</div>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
+  <form method="post" novalidate>
     {% csrf_token %}
-    {{ form.as_p }}
-    <button type="submit">Login</button>
+    {% if next %}
+      <input type="hidden" name="next" value="{{ next }}">
+    {% endif %}
+
+    <div class="form-field {% if form.username.errors %}has-error{% endif %}">
+      <label class="form-label" for="{{ form.username.id_for_label }}">Email</label>
+      <input
+        type="email"
+        name="{{ form.username.html_name }}"
+        id="{{ form.username.id_for_label }}"
+        value="{{ form.username.value|default:'' }}"
+        placeholder="name@parlour-hall.ac.uk"
+        autocomplete="email"
+        required
+        autofocus
+      >
+      {% for error in form.username.errors %}
+        <div class="form-error" role="alert">{{ error }}</div>
+      {% endfor %}
+    </div>
+
+    <div class="form-field {% if form.password.errors %}has-error{% endif %}">
+      <label class="form-label" for="{{ form.password.id_for_label }}">Password</label>
+      <input
+        type="password"
+        name="{{ form.password.html_name }}"
+        id="{{ form.password.id_for_label }}"
+        placeholder="Enter your password"
+        autocomplete="current-password"
+        required
+      >
+      {% for error in form.password.errors %}
+        <div class="form-error" role="alert">{{ error }}</div>
+      {% endfor %}
+    </div>
+
+    <button class="btn btn--primary btn--full btn--lg mt-4" type="submit">Login</button>
   </form>
+
+  <div class="auth-card__divider"></div>
+
+  <div class="auth-card__footer">
+    <p class="mb-2">New student? <a href="{% url 'students:signup' %}">Create an account</a></p>
+    <p class="text-muted mb-0">Staff accounts are provisioned by the residence manager.</p>
+  </div>
 {% endblock %}
