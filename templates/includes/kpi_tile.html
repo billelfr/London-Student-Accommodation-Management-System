@@ -1,0 +1,5 @@
+{# Usage: {% include "includes/kpi_tile.html" with label="Outstanding balance" value="£1,240.00" tone="gold" %} #}
+<div class="kpi-tile {% if tone %}kpi-tile--{{ tone }}{% endif %}">
+  <span class="kpi-tile__label">{{ label }}</span>
+  <span class="kpi-tile__value">{{ value }}</span>
+</div>

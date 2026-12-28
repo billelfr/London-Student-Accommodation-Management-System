@@ -1,0 +1,10 @@
+{% if messages %}
+  <ul class="messages" role="status" aria-live="polite">
+    {% for message in messages %}
+      <li class="alert alert--{% if 'error' in message.tags %}error{% elif 'success' in message.tags %}success{% elif 'warning' in message.tags %}warning{% else %}info{% endif %}">
+        <span>{{ message }}</span>
+        <button type="button" class="alert__close" data-dismiss=".alert" aria-label="Dismiss message">&times;</button>
+      </li>
+    {% endfor %}
+  </ul>
+{% endif %}

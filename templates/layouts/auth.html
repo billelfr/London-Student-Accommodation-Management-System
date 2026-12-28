@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block body %}
+  <div class="auth-shell">
+    <aside class="auth-showcase" aria-label="Parlour brand introduction">
+      <a class="auth-showcase__back" href="{% url 'home' %}">
+        <span aria-hidden="true">&larr;</span>
+        <span>Back to welcome</span>
+      </a>
+
+      <div class="auth-showcase__center">
+        <div class="auth-emblem-frame">
+          <img
+            src="{% static 'img/parlour-emblem.png' %}"
+            alt="Parlour Student Accommodation crest"
+            width="380"
+            height="415"
+          >
+        </div>
+        <div class="auth-showcase__eyebrow">Parlour &middot; Student Accommodation</div>
+        <p class="auth-showcase__tagline">
+          {% block auth_tagline %}Calm, dependable hall records for London students and residence teams.{% endblock %}
+        </p>
+      </div>
+
+      <div class="auth-showcase__city">London</div>
+    </aside>
+
+    <main id="main-content" class="auth-panel">
+      <div class="auth-card">
+        {% include "includes/messages.html" %}
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+  </div>
+{% endblock %}

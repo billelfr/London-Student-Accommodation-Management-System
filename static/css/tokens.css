@@ -1,0 +1,96 @@
+/* ==========================================================================
+   Parlour (LSAMS) Design System Tokens
+   Source of truth: docs/frontend/frontend-architecture.md
+   Owner: Team Lead (do not modify directly without coordination)
+   ========================================================================== */
+
+:root {
+  /* Backgrounds & Surfaces */
+  --bg-canvas:        #0b111e;
+  --bg-sidebar:       #080d17;
+  --bg-surface:       #0f1726;
+  --bg-surface-hover: #151f33;
+  --bg-input:         #0d1524;
+  --bg-overlay:       rgba(5, 9, 17, 0.72);
+
+  /* Gold Brand Accents */
+  --gold-primary:     #e5be4d;
+  --gold-hover:       #f0ce68;
+  --gold-muted:       #c6a241;
+  --gold-border:      #6f5d2b;
+  --gold-border-soft: rgba(229, 190, 77, 0.25);
+  --gold-tint:        rgba(229, 190, 77, 0.10);
+
+  /* Text Hierarchy */
+  --text-primary:     #f3f4f6;
+  --text-secondary:   #b8c1d1;
+  --text-muted:       #8d9ab0; /* >= 5.1:1 contrast on #0b111e */
+  --text-inverse:     #0b111e;
+
+  /* Borders & Dividers */
+  --border-subtle:    #1f2a3f;
+  --border-input:     #2a3852;
+  --border-focus:     #e5be4d;
+
+  /* Semantic Status Colors */
+  --status-gold-bg:       rgba(229, 190, 77, 0.12);
+  --status-gold-border:   rgba(229, 190, 77, 0.45);
+  --status-gold-text:     #e5be4d;
+
+  --status-slate-bg:      rgba(148, 163, 184, 0.10);
+  --status-slate-border:  rgba(148, 163, 184, 0.30);
+  --status-slate-text:    #c2cad8;
+
+  --status-danger-bg:     rgba(239, 68, 68, 0.12);
+  --status-danger-border: rgba(239, 68, 68, 0.45);
+  --status-danger-text:   #f87171;
+
+  --status-success-bg:     rgba(52, 211, 153, 0.10);
+  --status-success-border: rgba(52, 211, 153, 0.35);
+  --status-success-text:   #6ee7b7;
+
+  /* Typography */
+  --font-display: "Cormorant Garamond", "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-sans:    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Type Scale */
+  --text-hero: clamp(2.25rem, 4vw, 3.5rem);
+  --text-h1:   clamp(1.75rem, 2.5vw, 2.25rem);
+  --text-h2:   1.35rem;
+  --text-h3:   1.05rem;
+  --text-body: 0.9375rem;
+  --text-sm:   0.8125rem;
+  --text-xs:   0.75rem;
+
+  /* Spacing Scale (4px base) */
+  --space-1:  0.25rem;
+  --space-2:  0.5rem;
+  --space-3:  0.75rem;
+  --space-4:  1rem;
+  --space-5:  1.25rem;
+  --space-6:  1.5rem;
+  --space-8:  2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+
+  /* Radii & Elevation */
+  --radius-sm:   4px;
+  --radius-md:   8px;
+  --radius-lg:   12px;
+  --radius-pill: 9999px;
+  --radius-arch: 999px 999px 12px 12px;
+
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --shadow-cta:  0 0 22px rgba(229, 190, 77, 0.22);
+
+  /* Layout Dimensions */
+  --sidebar-width: 244px;
+  --container-max: 1280px;
+  --topbar-height: 72px;
+
+  /* Transitions */
+  --transition-fast: 150ms ease;
+  --transition-base: 220ms ease;
+}

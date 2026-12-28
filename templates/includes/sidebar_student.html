@@ -1,0 +1,58 @@
+{% load static %}
+<aside id="portal-sidebar" class="sidebar no-print" data-sidebar aria-label="Student navigation">
+  <div class="sidebar__header">
+    <a class="brand" href="{% url 'home' %}">
+      <img class="brand__mark" src="{% static 'img/parlour-mark.png' %}" alt="" width="32" height="32">
+      <span>Parlour</span>
+    </a>
+  </div>
+
+  <nav class="sidebar__nav" aria-label="Student portal menu">
+    {% with url_name=request.resolver_match.url_name app_name=request.resolver_match.app_name %}
+      <div class="sidebar__group">
+        <a class="sidebar__link {% if url_name == 'home' %}is-active{% endif %}" href="{% url 'home' %}">
+          <span>Home</span>
+        </a>
+        <a class="sidebar__link {% if app_name == 'students' and 'profile' in url_name %}is-active{% endif %}" href="{% url 'students:profile' %}">
+          <span>Profile</span>
+        </a>
+        <a class="sidebar__link {% if app_name == 'students' and 'guarantor' in url_name %}is-active{% endif %}" href="{% url 'students:guarantor_list' %}">
+          <span>Guarantors</span>
+        </a>
+        <a class="sidebar__link {% if app_name == 'students' and 'application' in url_name %}is-active{% endif %}" href="{% url 'students:application_list' %}">
+          <span>Applications</span>
+        </a>
+        <a class="sidebar__link {% if app_name == 'bookings' %}is-active{% endif %}" href="{% url 'bookings:my_bookings' %}">
+          <span>Bookings</span>
+        </a>
+        <a class="sidebar__link {% if app_name == 'finance' %}is-active{% endif %}" href="{% url 'finance:my_invoices' %}">
+          <span>Invoices</span>
+        </a>
+        <a class="sidebar__link {% if app_name == 'operations' and 'request' in url_name %}is-active{% endif %}" href="{% url 'operations:my_requests' %}">
+          <span>Maintenance</span>
+        </a>
+        {# Added per Parlour student mockups (was missing in original base.html) #}
+        <a class="sidebar__link {% if app_name == 'operations' and 'complaint' in url_name %}is-active{% endif %}" href="{% url 'operations:my_complaints' %}">
+          <span>Complaints</span>
+        </a>
+        <a class="sidebar__link {% if app_name == 'operations' and 'message' in url_name %}is-active{% endif %}" href="{% url 'operations:message_list' %}">
+          <span>Messages</span>
+          {% if unread_messages_count %}
+            <span class="sidebar__badge">{{ unread_messages_count }}</span>
+          {% endif %}
+        </a>
+      </div>
+    {% endwith %}
+  </nav>
+
+  <div class="sidebar__footer">
+    <div class="sidebar__user">
+      <span class="sidebar__user-email" title="{{ user.email }}">{{ user.email }}</span>
+      <span class="sidebar__user-role">{% if user.role %}{{ user.role.name|title }}{% else %}Student{% endif %}</span>
+    </div>
+    <form action="{% url 'logout' %}" method="post">
+      {% csrf_token %}
+      <button class="btn btn--secondary btn--full btn--sm" type="submit">Logout</button>
+    </form>
+  </div>
+</aside>

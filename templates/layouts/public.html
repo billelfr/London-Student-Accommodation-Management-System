@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block body %}
+  <header class="public-header no-print">
+    <nav class="public-nav" aria-label="Primary navigation">
+      <a class="brand" href="{% url 'home' %}">
+        <img class="brand__mark" src="{% static 'img/parlour-mark.png' %}" alt="" width="32" height="32">
+        <span>Parlour</span>
+      </a>
+      <div class="public-nav__links">
+        <a href="#who-we-are">Who We Are</a>
+        <a href="#residences">Residences</a>
+        <a href="#how-it-works">How It Works</a>
+        <a href="#qa">Q&amp;A</a>
+      </div>
+      <div class="public-nav__actions">
+        <a class="btn btn--ghost btn--sm" href="{% url 'students:signup' %}">Sign up</a>
+        <a class="btn btn--primary btn--sm" href="{% url 'login' %}">Log in</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main-content" class="public-main">
+    {% include "includes/messages.html" %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="public-footer no-print">
+    <div class="public-footer__inner">
+      <div>
+        <span class="text-gold text-xs" style="letter-spacing:0.14em;text-transform:uppercase;">Parlour &middot; Student Accommodation</span>
+        <p class="text-xs text-muted mt-2 mb-0">Calm, dependable hall records for London students and residence teams.</p>
+      </div>
+      <div class="public-footer__links">
+        <a href="{% url 'login' %}">Login</a>
+        <a href="{% url 'students:signup' %}">Student Sign Up</a>
+        <a href="#who-we-are">Who We Are</a>
+        <a href="#qa">Q&amp;A</a>
+      </div>
+    </div>
+  </footer>
+{% endblock %}

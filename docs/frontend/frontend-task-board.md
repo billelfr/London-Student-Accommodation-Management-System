@@ -33,11 +33,11 @@
 
 | Task ID | Title | Phase | Priority | Effort | Dependencies | Status |
 |---|---|---|---|---|---|---|
-| `FE-00` | Approve roadmap & extract Parlour static brand assets | P0 | P0 | 2 h | — | Todo |
-| `FE-01` | Design tokens, base typography, print CSS & core JS | P1 | P0 | 6 h | `FE-00` | Todo |
-| `FE-02` | Root, public, auth split & scrollable portal shells | P1 | P0 | 8 h | `FE-01` | Todo |
-| `FE-03` | Reusable component library & template partials | P1 | P0 | 8 h | `FE-02` | Todo |
-| `FE-04` | Reference vertical slice: `Parlour — Sign In.png` | P1 | P0 | 4 h | `FE-03` | Todo |
+| `FE-00` | Approve roadmap & extract Parlour static brand assets | P0 | P0 | 2 h | — | **Done** |
+| `FE-01` | Design tokens, base typography, print CSS & core JS | P1 | P0 | 6 h | `FE-00` | **Done** |
+| `FE-02` | Root, public, auth split & scrollable portal shells | P1 | P0 | 8 h | `FE-01` | **Done** |
+| `FE-03` | Reusable component library & template partials | P1 | P0 | 8 h | `FE-02` | **Done** |
+| `FE-04` | Reference vertical slice: `Parlour — Sign In.png` | P1 | P0 | 4 h | `FE-03` | **Done** |
 | `FE-05` | Public landing page (`landing page.png`) | P2 | P1 | 6 h | `FE-04` | Todo |
 | `FE-06` | Student Home & Staff Operations Dashboards | P2 | P0 | 8 h | `FE-04`, `BE-FE-01` | Todo |
 | `FE-07` | Split-pane Messages Inbox | P2 | P1 | 5 h | `FE-04`, `BE-FE-02` | Todo |

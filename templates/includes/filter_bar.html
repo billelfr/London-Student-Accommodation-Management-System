@@ -1,0 +1,18 @@
+{# Reusable GET filter bar shell — wrap inputs or pass search_value/placeholder #}
+<form class="filter-bar no-print" method="get" action="{{ action_url|default:'' }}">
+  <input
+    class="form-control filter-bar__search"
+    type="search"
+    name="q"
+    value="{{ search_value|default:'' }}"
+    placeholder="{{ placeholder|default:'Search...' }}"
+    aria-label="{{ placeholder|default:'Search' }}"
+  >
+  <button class="btn btn--gold-outline" type="submit">Filter</button>
+  {% if clear_url %}
+    <a class="text-sm text-muted" href="{{ clear_url }}">Clear</a>
+  {% endif %}
+  {% if count_label %}
+    <span class="filter-bar__count">{{ count_label }}</span>
+  {% endif %}
+</form>

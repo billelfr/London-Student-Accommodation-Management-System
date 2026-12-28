@@ -1,67 +1,81 @@
 <!doctype html>
+{% load static %}
 <html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>London Student Accommodation</title>
+    <title>{% block title %}Parlour — London Student Accommodation{% endblock %}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    >
+    <link rel="stylesheet" href="{% static 'css/tokens.css' %}">
+    <link rel="stylesheet" href="{% static 'css/base.css' %}">
+    <link rel="stylesheet" href="{% static 'css/layout.css' %}">
+    <link rel="stylesheet" href="{% static 'css/components.css' %}">
+    <link rel="stylesheet" href="{% static 'css/print.css' %}" media="print">
+    {% block extra_css %}{% endblock %}
   </head>
   <body>
-    <nav>
-      <a href="{% url 'home' %}">Home</a>
-      {% if user.is_authenticated %}
-        {% if user.role and user.role.name == 'student' %}
-          <a href="{% url 'students:profile' %}">Profile</a>
-          <a href="{% url 'students:guarantor_list' %}">Guarantors</a>
-          <a href="{% url 'students:application_list' %}">Applications</a>
-          <a href="{% url 'bookings:my_bookings' %}">Bookings</a>
-          <a href="{% url 'finance:my_invoices' %}">Invoices</a>
-          <a href="{% url 'operations:my_requests' %}">Maintenance</a>
-        {% elif user.is_superuser or user.role and user.role.name == 'accommodation_officer' or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
-          <a href="{% url 'students:student_list' %}">Students</a>
-          <a href="{% url 'students:staff_application_list' %}">Applications</a>
-          <a href="{% url 'bookings:booking_list' %}">Bookings</a>
-          <a href="{% url 'agreements:list' %}">Agreements</a>
-          <a href="{% url 'properties:residence_list' %}">Residences</a>
-          <a href="{% url 'properties:accommodation_list' %}">Accommodations</a>
-          <a href="{% url 'properties:rate_list' %}">Rates</a>
-          <a href="{% url 'properties:property_report' %}">Reports</a>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    {% block body %}
+      <div class="{% if user.is_authenticated %}portal-shell{% else %}minimal-shell{% endif %}">
+        {% if user.is_authenticated %}
+          <div class="sidebar-backdrop" data-sidebar-backdrop aria-hidden="true"></div>
+          {% if user.role and user.role.name == 'student' %}
+            {% include "includes/sidebar_student.html" %}
+          {% else %}
+            {% include "includes/sidebar_staff.html" %}
+          {% endif %}
         {% endif %}
-        {% if user.is_superuser or user.role and user.role.name == 'finance' or user.role and user.role.name == 'manager' %}
-          <a href="{% url 'finance:invoice_list' %}">Finance</a>
-          <a href="{% url 'finance:payment_list' %}">Payments</a>
-          <a href="{% url 'finance:deposit_list' %}">Deposits</a>
-          <a href="{% url 'finance:report' %}">Finance report</a>
-        {% endif %}
-        {% if user.is_superuser or user.role and user.role.name == 'maintenance' or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
-          <a href="{% url 'operations:request_list' %}">Maintenance</a>
-          <a href="{% url 'operations:report' %}">Operations report</a>
-        {% endif %}
-        {% if user.is_superuser or user.role and user.role.name == 'residence_manager' or user.role and user.role.name == 'manager' %}
-          <a href="{% url 'operations:complaint_list' %}">Complaints</a>
-        {% endif %}
-        {% if user.is_superuser or user.role and user.role.name == 'manager' %}
-          <a href="{% url 'accounts:account_list' %}">Accounts</a>
-          <a href="{% url 'accounts:role_list' %}">Roles</a>
-        {% endif %}
-        {# Intentionally outside role gates: every authenticated role has a message inbox. #}
-        <a href="{% url 'operations:message_list' %}">Messages</a>
-        <span>{{ user.email }}</span>
-        <form action="{% url 'logout' %}" method="post" style="display:inline">
-          {% csrf_token %}
-          <button type="submit">Logout</button>
-        </form>
-      {% else %}
-        <a href="{% url 'login' %}">Login</a>
-        <a href="{% url 'students:signup' %}">Sign up</a>
-      {% endif %}
-    </nav>
-    {% if messages %}
-      <ul class="messages">
-        {% for message in messages %}
-          <li>{{ message }}</li>
-        {% endfor %}
-      </ul>
-    {% endif %}
-    {% block content %}{% endblock %}
+
+        <div class="{% if user.is_authenticated %}portal-content-wrap{% endif %}">
+          {% if user.is_authenticated %}
+            <header class="mobile-topbar no-print">
+              <a class="brand" href="{% url 'home' %}">
+                <img class="brand__mark" src="{% static 'img/parlour-mark.png' %}" alt="" width="32" height="32">
+                <span>Parlour</span>
+              </a>
+              <button
+                class="mobile-topbar__toggle"
+                type="button"
+                data-sidebar-toggle
+                aria-expanded="false"
+                aria-controls="portal-sidebar"
+                aria-label="Toggle navigation menu"
+              >
+                <span aria-hidden="true">&#9776;</span>
+              </button>
+            </header>
+          {% else %}
+            <header class="mb-6 no-print">
+              <div class="public-nav">
+                <a class="brand" href="{% url 'home' %}">
+                  <img class="brand__mark" src="{% static 'img/parlour-mark.png' %}" alt="" width="32" height="32">
+                  <span>Parlour</span>
+                </a>
+                <div class="public-nav__actions">
+                  <a class="btn btn--ghost btn--sm" href="{% url 'students:signup' %}">Sign up</a>
+                  <a class="btn btn--primary btn--sm" href="{% url 'login' %}">Log in</a>
+                </div>
+              </div>
+            </header>
+          {% endif %}
+
+          <main id="main-content" class="{% if user.is_authenticated %}portal-main{% endif %}">
+            {% include "includes/messages.html" %}
+            {% block content %}{% endblock %}
+          </main>
+        </div>
+      </div>
+    {% endblock %}
+
+    {% include "includes/confirm_modal.html" %}
+    <script src="{% static 'js/app.js' %}" defer></script>
+    <script src="{% static 'js/confirm.js' %}" defer></script>
+    {% block extra_js %}{% endblock %}
   </body>
 </html>

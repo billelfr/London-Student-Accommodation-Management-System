@@ -1,0 +1,17 @@
+{# Usage: {% include "includes/form_field.html" with field=form.email placeholder="name@parlour-hall.ac.uk" full=True %} #}
+<div class="form-field {% if field.errors %}has-error{% endif %} {% if full %}form-field--full{% endif %}">
+  {% if field.label %}
+    <label class="form-label" for="{{ field.id_for_label }}">
+      {{ label|default:field.label }}
+    </label>
+  {% endif %}
+  {{ field }}
+  {% if field.errors %}
+    {% for error in field.errors %}
+      <div class="form-error" role="alert">{{ error }}</div>
+    {% endfor %}
+  {% endif %}
+  {% if field.help_text %}
+    <div class="form-help">{{ field.help_text|safe }}</div>
+  {% endif %}
+</div>
