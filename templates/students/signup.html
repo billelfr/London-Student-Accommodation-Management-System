@@ -1,12 +1,43 @@
-{% extends "base.html" %}
+{% extends "layouts/auth.html" %}
+
+{% block title %}Create your student account — Parlour{% endblock %}
 
 {% block content %}
-  <h1>Student Sign Up</h1>
-  <form method="post">
-    {% csrf_token %}
-    {{ form.as_p }}
-    <button type="submit">Create account</button>
-  </form>
-  <p>Already have an account? <a href="{% url 'login' %}">Login</a>.</p>
-{% endblock %}
+  <h1 class="auth-card__title">Create your student account</h1>
+  <p class="auth-card__subtitle">
+    Register as a student to apply for a room and follow your application.
+  </p>
 
+  <div class="auth-card__divider"></div>
+
+  {% if form.non_field_errors %}
+    <div class="alert alert--error mb-4" role="alert">
+      <div>
+        {% for error in form.non_field_errors %}
+          <div>{{ error }}</div>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+
+    <div class="form-grid">
+      {% include "includes/form_field.html" with field=form.first_name label="First name" %}
+      {% include "includes/form_field.html" with field=form.last_name label="Last name" %}
+      {% include "includes/form_field.html" with field=form.email label="Email" full=True %}
+      {% include "includes/form_field.html" with field=form.phone label="Phone (optional)" full=True %}
+      {% include "includes/form_field.html" with field=form.password1 label="Password" %}
+      {% include "includes/form_field.html" with field=form.password2 label="Confirm password" %}
+    </div>
+
+    <button class="btn btn--primary btn--full btn--lg mt-4" type="submit">Create account</button>
+  </form>
+
+  <div class="auth-card__divider"></div>
+
+  <div class="auth-card__footer">
+    <p class="mb-0">Already have an account? <a href="{% url 'login' %}">Login</a></p>
+  </div>
+{% endblock %}
