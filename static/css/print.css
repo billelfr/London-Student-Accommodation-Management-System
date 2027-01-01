@@ -1,9 +1,59 @@
 /* ==========================================================================
    Parlour (LSAMS) Print Stylesheet
    Produces crisp, toner-friendly light paper printouts for queues & invoices
+
+   The screen theme is dark: text is near-white and every divider uses
+   --border-subtle (#1f2a3f, a dark navy). On white paper both disappear, so
+   this sheet restates a light palette rather than relying on the tokens.
    ========================================================================== */
 
 @media print {
+  /* ---- Paper palette ----------------------------------------------------
+     Overriding the tokens themselves means anything that reads
+     var(--border-subtle) or var(--text-muted) is corrected in one place,
+     including components added later. */
+  :root {
+    --bg-canvas:        #ffffff;
+    --bg-sidebar:       #ffffff;
+    --bg-surface:       #ffffff;
+    --bg-surface-hover: #ffffff;
+    --bg-input:         #ffffff;
+
+    --text-primary:     #111827;
+    --text-secondary:   #374151;
+    --text-muted:       #6b7280; /* 5.6:1 on white */
+    --text-inverse:     #ffffff;
+
+    --border-subtle:    #d1d5db;
+    --border-input:     #d1d5db;
+
+    /* Semantic colours are kept but darkened to stay legible on paper:
+       an overdue balance must still read as overdue once printed. */
+    --gold-primary:     #a16207;
+    --gold-hover:       #a16207;
+    --gold-muted:       #a16207;
+    --gold-border:      #d1d5db;
+
+    --status-danger-bg:     #fee2e2;
+    --status-danger-border: #fca5a5;
+    --status-danger-text:   #b91c1c;
+
+    --status-success-bg:     #dcfce7;
+    --status-success-border: #86efac;
+    --status-success-text:   #166534;
+
+    --status-gold-bg:       #fef3c7;
+    --status-gold-border:   #fcd34d;
+    --status-gold-text:     #92400e;
+
+    --status-slate-bg:      #f3f4f6;
+    --status-slate-border:  #d1d5db;
+    --status-slate-text:    #374151;
+
+    --shadow-card: none;
+    --shadow-cta:  none;
+  }
+
   @page {
     margin: 12mm;
   }
@@ -15,6 +65,7 @@
     font-size: 11pt;
   }
 
+  /* ---- Chrome & navigation ---- */
   .sidebar,
   .mobile-topbar,
   .sidebar-backdrop,
@@ -33,36 +84,116 @@
     padding: 0 !important;
     margin: 0 !important;
     width: 100% !important;
+    max-width: none !important;
+  }
+
+  /* ---- Dividers -------------------------------------------------------
+     One rule under the page header, vertical rules between KPI tiles, one
+     under the table head and one under each row. Nothing else. */
+  .page-header {
+    border-bottom: 1px solid #d1d5db !important;
+  }
+
+  .kpi-strip {
+    background: #ffffff !important;
+    /* No box: the header rule above already closes this band, and a
+       border-top here would print a second line directly beneath it. */
+    border: 0 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+
+  .kpi-tile {
+    border-right: 1px solid #d1d5db !important;
+  }
+
+  .kpi-tile:last-child {
+    border-right: 0 !important;
   }
 
   .card,
   .card--gold,
-  .kpi-strip {
+  .card--danger {
     background: #ffffff !important;
     border: 1px solid #d1d5db !important;
     box-shadow: none !important;
-    color: #111827 !important;
     break-inside: avoid;
   }
 
-  h1, h2, h3, h4, p, td, th, span, strong, a {
-    color: #111827 !important;
+  .empty-state {
+    border: 1px dashed #d1d5db !important;
   }
 
-  table {
+  /* ---- Tables ---- */
+  table,
+  .data-table {
     width: 100% !important;
     border-collapse: collapse !important;
   }
 
+  .data-table th,
+  .data-table td,
   th,
   td {
     border-bottom: 1px solid #d1d5db !important;
     padding: 6px 8px !important;
   }
 
-  .badge {
-    border: 1px solid #6b7280 !important;
+  .data-table thead th {
+    color: #6b7280 !important;
+  }
+
+  .data-table tbody tr:hover {
     background: transparent !important;
+  }
+
+  /* ---- Text ----------------------------------------------------------
+     Default everything to near-black, then let the semantic utilities win
+     again so an overdue balance still prints red and a settled row still
+     prints grey. */
+  h1, h2, h3, h4, p, td, th, span, strong, a, dt, dd, li {
     color: #111827 !important;
+  }
+
+  .text-muted,
+  .text-muted td,
+  td.text-muted,
+  .kpi-tile__label {
+    color: #6b7280 !important;
+  }
+
+  .text-secondary { color: #374151 !important; }
+  .text-danger,  td.text-danger  { color: #b91c1c !important; }
+  .text-success, td.text-success { color: #166534 !important; }
+  .text-gold,    td.text-gold    { color: #a16207 !important; }
+
+  a {
+    text-decoration: underline;
+  }
+
+  /* ---- Badges ---- */
+  .badge {
+    border: 1px solid #d1d5db !important;
+    background: #f3f4f6 !important;
+    color: #374151 !important;
+  }
+
+  .badge--danger {
+    border-color: #fca5a5 !important;
+    background: #fee2e2 !important;
+    color: #b91c1c !important;
+  }
+
+  .badge--success {
+    border-color: #86efac !important;
+    background: #dcfce7 !important;
+    color: #166534 !important;
+  }
+
+  .badge--gold,
+  .badge--gold-solid {
+    border-color: #fcd34d !important;
+    background: #fef3c7 !important;
+    color: #92400e !important;
   }
 }
