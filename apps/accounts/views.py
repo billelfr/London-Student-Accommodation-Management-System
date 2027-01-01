@@ -30,9 +30,9 @@ class EmailLoginView(LoginView):
 
 
 def home(request):
-    context = {}
-    if request.user.is_authenticated:
-        context.update(build_dashboard_context(request.user))
+    if not request.user.is_authenticated:
+        return render(request, "accounts/landing.html")
+    context = build_dashboard_context(request.user)
     return render(request, "accounts/home.html", context)
 
 

@@ -1,0 +1,316 @@
+{% extends "layouts/public.html" %}
+{% load static %}
+
+{% block title %}Parlour — London Student Accommodation{% endblock %}
+
+{% block extra_css %}
+  <link rel="stylesheet" href="{% static 'css/pages/landing.css' %}">
+{% endblock %}
+
+{% block content %}
+  {# 1. Hero Section #}
+  <section class="landing-section landing-section--hero" aria-labelledby="hero-heading">
+    <div class="hero-grid">
+      <div>
+        <h1 id="hero-heading" class="hero-title">A calm place to settle into student life in London.</h1>
+        <p class="hero-subtitle">
+          Room offers, tenancy check-in, rent records, and hall maintenance in one dependable portal
+          for London students and residence teams.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn--primary btn--lg" href="{% url 'login' %}">Log in</a>
+          <a class="btn btn--secondary btn--lg" href="{% url 'students:signup' %}">Sign up as a student</a>
+        </div>
+      </div>
+
+      <div class="hero-crest-wrap">
+        <div class="hero-crest">
+          <img
+            src="{% static 'img/parlour-emblem.png' %}"
+            alt="Parlour Student Accommodation crest"
+            width="380"
+            height="415"
+          >
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {# 2. Who We Are Section #}
+  <section id="who-we-are" class="landing-section" aria-labelledby="who-heading">
+    <div class="about-grid">
+      <figure class="about-media mb-0">
+        <img
+          src="{% static 'img/landing-residence.jpg' %}"
+          alt="A London student residence courtyard illuminated by a warm lamp at dusk"
+          width="468"
+          height="330"
+        >
+        <figcaption class="about-media__caption">
+          <span class="about-media__caption-title">London Student Accommodation Management System</span>
+          <span class="about-media__caption-tag">LSAMS</span>
+        </figcaption>
+      </figure>
+
+      <div>
+        <h2 id="who-heading" class="about-heading">One auditable system for London student accommodation.</h2>
+        <p class="about-copy">
+          Parlour (LSAMS) unites students and residence operations in a single platform&mdash;replacing
+          fragmented spreadsheets and emails with structured admissions, overlap-safe room availability,
+          versioned tenancy agreements with Right-to-Rent and check-in/out inspections, agreement-locked
+          rent and deposit ledgers, and SLA-tracked maintenance and complaints.
+        </p>
+        <p class="about-copy">
+          Every role&mdash;from incoming students to accommodation officers, residence managers, finance
+          controllers, maintenance engineers, reception, and managers&mdash;works from one shared,
+          auditable record.
+        </p>
+
+        <div class="about-stats">
+          <div>
+            <span class="about-stat__label">Integrated Modules</span>
+            <span class="about-stat__value">7</span>
+            <span class="about-stat__detail">Admissions, Properties, Bookings, Agreements, Finance, Operations, Accounts</span>
+          </div>
+          <div>
+            <span class="about-stat__label">Role-Scoped Portals</span>
+            <span class="about-stat__value">7</span>
+            <span class="about-stat__detail">Student, Officer, Residence, Finance, Maintenance, Reception, Manager</span>
+          </div>
+          <div>
+            <span class="about-stat__label">Auditable Record</span>
+            <span class="about-stat__value">1</span>
+            <span class="about-stat__detail">From application &amp; Right to Rent to check-out &amp; deposit refund</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {# 3. Four Arched Capability Cards #}
+  <section id="residences" class="landing-section" aria-labelledby="residences-heading">
+    <div class="section-head">
+      <h2 id="residences-heading" class="section-head__title">Life &amp; management in one portal</h2>
+      <span class="section-head__note">Designed for residents and hall teams</span>
+    </div>
+
+    <div class="portal-cards">
+      <article class="portal-card">
+        <img
+          class="portal-card__media"
+          src="{% static 'img/landing-card-applications.jpg' %}"
+          alt="Warmly lit London student study desk beside a window at night"
+          width="278"
+          height="210"
+        >
+        <div class="portal-card__body">
+          <h3 class="portal-card__title">Applications &amp; Room Offers</h3>
+          <p class="portal-card__subtitle">Preferences &amp; flat allocations</p>
+        </div>
+      </article>
+
+      <article class="portal-card">
+        <img
+          class="portal-card__media"
+          src="{% static 'img/landing-card-agreements.jpg' %}"
+          alt="Classic dark-panelled London hall entrance and staircase"
+          width="278"
+          height="200"
+        >
+        <div class="portal-card__body">
+          <h3 class="portal-card__title">Tenancy Agreements &amp;<br>Check-in</h3>
+          <p class="portal-card__subtitle">Signed terms &amp; arrival dates</p>
+        </div>
+      </article>
+
+      <article class="portal-card">
+        <img
+          class="portal-card__media"
+          src="{% static 'img/landing-card-finance.jpg' %}"
+          alt="Bound ledger book and fountain pen on a wooden desk"
+          width="278"
+          height="210"
+        >
+        <div class="portal-card__body">
+          <h3 class="portal-card__title">Rent &amp; Deposit Ledger</h3>
+          <p class="portal-card__subtitle">Termly instalments &amp; receipts</p>
+        </div>
+      </article>
+
+      <article class="portal-card">
+        <img
+          class="portal-card__media"
+          src="{% static 'img/landing-card-maintenance.jpg' %}"
+          alt="Illuminated staircase leading to student flats"
+          width="278"
+          height="210"
+        >
+        <div class="portal-card__body">
+          <h3 class="portal-card__title">Maintenance &amp; Resident Care</h3>
+          <p class="portal-card__subtitle">Repair tickets &amp; warden support</p>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  {# 4. How It Works #}
+  <section id="how-it-works" class="landing-section" aria-labelledby="how-heading">
+    <div class="section-head">
+      <h2 id="how-heading" class="section-head__title">How it works</h2>
+      <span class="section-head__note">Four clear steps from application to arrival</span>
+    </div>
+
+    <div class="steps-grid">
+      <div class="step-item">
+        <span class="step-item__number">01</span>
+        <h3 class="step-item__title">Apply &amp; Rank Choices</h3>
+        <p class="step-item__copy">
+          Create your student account, rank your preferred London halls and room types, and attach
+          your guarantor and identity documents.
+        </p>
+      </div>
+
+      <div class="step-item">
+        <span class="step-item__number">02</span>
+        <h3 class="step-item__title">Review &amp; Room Offer</h3>
+        <p class="step-item__copy">
+          Accommodation Officers verify your application, guarantor records, and Right-to-Rent checks,
+          then issue an overlap-safe room allocation for your chosen term.
+        </p>
+      </div>
+
+      <div class="step-item">
+        <span class="step-item__number">03</span>
+        <h3 class="step-item__title">Agreement &amp; Check-in</h3>
+        <p class="step-item__copy">
+          Confirm your versioned tenancy agreement online, view your agreement-locked rent schedule,
+          and complete your check-in inspection and key collection.
+        </p>
+      </div>
+
+      <div class="step-item">
+        <span class="step-item__number">04</span>
+        <h3 class="step-item__title">Settle In &amp; Support</h3>
+        <p class="step-item__copy">
+          Download rent receipts anytime, message your hall team, log maintenance requests, and
+          complete your check-out inspection at term end.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  {# 5. Q&A Accordion #}
+  <section id="qa" class="landing-section" aria-labelledby="qa-heading">
+    <div class="qa-grid">
+      <div>
+        <h2 id="qa-heading" class="qa-intro__title">Questions &amp; answers</h2>
+        <p class="qa-intro__copy">
+          Clear answers on applying, Right-to-Rent checks, rent schedules, inspections, and
+          role-scoped portals.
+        </p>
+      </div>
+
+      <div class="accordion">
+        <div class="accordion__item">
+          <button
+            class="accordion__trigger"
+            type="button"
+            data-accordion-trigger
+            aria-expanded="true"
+            aria-controls="faq-panel-1"
+          >
+            <span>How do I apply for a room at Parlour?</span>
+            <span class="accordion__icon" aria-hidden="true">+</span>
+          </button>
+          <div id="faq-panel-1" class="accordion__panel">
+            <p>
+              Create a student account, rank your preferred hall and room types, attach your
+              guarantor details and Right-to-Rent supporting documents, and submit your application.
+              You can track every stage of the review directly from your home dashboard.
+            </p>
+          </div>
+        </div>
+
+        <div class="accordion__item">
+          <button
+            class="accordion__trigger"
+            type="button"
+            data-accordion-trigger
+            aria-expanded="false"
+            aria-controls="faq-panel-2"
+          >
+            <span>Do I need a UK guarantor?</span>
+            <span class="accordion__icon" aria-hidden="true">+</span>
+          </button>
+          <div id="faq-panel-2" class="accordion__panel" hidden>
+            <p>
+              Guarantor requirements depend on your accommodation type and residence policy. When
+              required, you can save guarantor details on your profile and link them directly to
+              your application for staff verification.
+            </p>
+          </div>
+        </div>
+
+        <div class="accordion__item">
+          <button
+            class="accordion__trigger"
+            type="button"
+            data-accordion-trigger
+            aria-expanded="false"
+            aria-controls="faq-panel-3"
+          >
+            <span>How are rent instalments and deposits managed?</span>
+            <span class="accordion__icon" aria-hidden="true">+</span>
+          </button>
+          <div id="faq-panel-3" class="accordion__panel" hidden>
+            <p>
+              Your agreed rent rate, billing unit, and deposit amount are locked onto your accepted
+              tenancy agreement. Invoices are generated on schedule, payments and allocations are
+              tracked auditably, and PDF receipts are available from your Invoices page.
+            </p>
+          </div>
+        </div>
+
+        <div class="accordion__item">
+          <button
+            class="accordion__trigger"
+            type="button"
+            data-accordion-trigger
+            aria-expanded="false"
+            aria-controls="faq-panel-4"
+          >
+            <span>How do I report a maintenance issue or complaint?</span>
+            <span class="accordion__icon" aria-hidden="true">+</span>
+          </button>
+          <div id="faq-panel-4" class="accordion__panel" hidden>
+            <p>
+              Sign in to your student portal and open Maintenance or Complaints from the sidebar.
+              You can submit details, track triage updates and work orders, and message the
+              residence team directly in your inbox.
+            </p>
+          </div>
+        </div>
+
+        <div class="accordion__item">
+          <button
+            class="accordion__trigger"
+            type="button"
+            data-accordion-trigger
+            aria-expanded="false"
+            aria-controls="faq-panel-5"
+          >
+            <span>How do residence officers, finance, and operations staff sign in?</span>
+            <span class="accordion__icon" aria-hidden="true">+</span>
+          </button>
+          <div id="faq-panel-5" class="accordion__panel" hidden>
+            <p>
+              Staff accounts are provisioned by the residence manager with role-scoped permissions.
+              Use the same Log in button above with your assigned email address to open your
+              department's portal automatically.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+{% endblock %}

@@ -28,15 +28,19 @@
 
   <footer class="public-footer no-print">
     <div class="public-footer__inner">
-      <div>
+      <div class="landing-footer__brand">
+        <img class="landing-footer__mark" src="{% static 'img/parlour-mark.png' %}" alt="" width="24" height="24">
         <span class="text-gold text-xs" style="letter-spacing:0.14em;text-transform:uppercase;">Parlour &middot; Student Accommodation</span>
-        <p class="text-xs text-muted mt-2 mb-0">Calm, dependable hall records for London students and residence teams.</p>
       </div>
       <div class="public-footer__links">
         <a href="{% url 'login' %}">Login</a>
         <a href="{% url 'students:signup' %}">Student Sign Up</a>
         <a href="#who-we-are">Who We Are</a>
         <a href="#qa">Q&amp;A</a>
+      </div>
+      <div class="landing-footer__copyright">
+        <span>Calm, dependable hall records for London students and residence teams.</span>
+        <span>&copy; 2026 Parlour Student Accommodation. All rights reserved.</span>
       </div>
     </div>
   </footer>
