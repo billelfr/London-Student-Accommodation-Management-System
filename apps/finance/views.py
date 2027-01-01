@@ -198,7 +198,9 @@ def invoice_detail(request, pk):
     invoice = get_object_or_404(
         invoices_with_totals().select_related(
             "agreement__booking__student__user",
-            "agreement__booking__accommodation",
+            # The record card names the residence, so pull the whole chain
+            # rather than letting the template walk it one query at a time.
+            "agreement__booking__accommodation__floor__building__residence",
         ),
         pk=pk,
     )

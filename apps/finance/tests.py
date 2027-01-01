@@ -1125,6 +1125,91 @@ class FinancePermissionTests(FinanceViewFixtureMixin, TestCase):
         )
 
 
+class InvoiceDetailPageTests(FinanceViewFixtureMixin, TestCase):
+    """Task FE-16: draft vs issued states, the record card, and cancelling."""
+
+    def detail(self, invoice):
+        return self.client.get(reverse("finance:invoice_detail", args=[invoice.pk]))
+
+    def test_draft_shows_line_editing_controls(self):
+        invoice = self.invoice_with_line("300.00")
+        self.login_finance()
+        response = self.detail(invoice)
+
+        self.assertTrue(response.context["editable"])
+        self.assertContains(response, "Draft")
+        self.assertContains(response, "Add a line")
+        self.assertContains(response, "Issue invoice")
+        self.assertContains(
+            response, reverse("finance:invoice_add_line", args=[invoice.pk])
+        )
+
+    def test_issued_invoice_is_locked_and_hides_editing(self):
+        invoice = self.invoice_with_line("300.00")
+        invoice.issued_at = timezone.now()
+        invoice.save(update_fields=["issued_at"])
+
+        self.login_finance()
+        response = self.detail(invoice)
+
+        self.assertFalse(response.context["editable"])
+        self.assertContains(response, "Issued invoices are locked for audit integrity.")
+        self.assertNotContains(response, "Add a line")
+        self.assertNotContains(
+            response, reverse("finance:invoice_add_line", args=[invoice.pk])
+        )
+
+    def test_record_card_shows_the_residence_and_billing_period(self):
+        invoice = self.invoice_with_line("300.00")
+        self.login_finance()
+        response = self.detail(invoice)
+
+        residence = self.room.floor.building.residence
+        self.assertContains(response, residence.name)
+        self.assertContains(response, self.room.code)
+        self.assertContains(response, invoice.period_start.strftime("%d %b %Y"))
+
+    def test_allocated_payment_is_listed_with_its_receipt_and_status(self):
+        invoice = self.invoice_with_line("300.00")
+        payment = self.make_payment(
+            amount=Decimal("120.00"), receipt_number="RCP-DETAIL-1"
+        )
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=invoice, amount="120.00"
+        )
+
+        self.login_finance()
+        response = self.detail(invoice)
+
+        self.assertContains(response, "RCP-DETAIL-1")
+        self.assertContains(response, "Active")
+        self.assertContains(response, payment.paid_on.strftime("%d %b %Y"))
+
+    def test_cancelling_keeps_the_invoice_and_marks_it_cancelled(self):
+        invoice = self.invoice_with_line("300.00")
+        self.login_finance()
+        self.client.post(reverse("finance:invoice_cancel", args=[invoice.pk]))
+
+        invoice.refresh_from_db()
+        self.assertTrue(invoice.is_cancelled)
+
+        response = self.detail(invoice)
+        self.assertContains(response, "Cancelled")
+        self.assertNotContains(response, "Cancel invoice")
+
+    def test_students_cannot_open_the_staff_invoice_detail(self):
+        invoice = self.invoice_with_line("300.00")
+        self.client.force_login(self.student.user)
+        self.assertEqual(self.detail(invoice).status_code, 403)
+
+    def test_page_renders_no_stray_template_syntax(self):
+        invoice = self.invoice_with_line("300.00")
+        self.login_finance()
+        html = self.detail(invoice).content.decode()
+        for token in ("{#", "#}", "{%", "%}"):
+            self.assertNotIn(token, html)
+
+
 class StudentInvoiceSummaryTests(FinanceViewFixtureMixin, TestCase):
     """Task FE-15: the summary strip, the overdue badge, and PDF access."""
 

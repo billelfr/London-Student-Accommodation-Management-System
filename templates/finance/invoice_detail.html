@@ -1,92 +1,230 @@
 {% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Invoice {{ invoice.invoice_number|default:invoice.pk }} — Parlour{% endblock %}
 
 {% block content %}
-  <h1>Invoice {{ invoice.invoice_number }}</h1>
+  <header class="page-header">
+    <div class="page-header__left">
+      <a class="page-header__back no-print" href="{% url 'finance:invoice_list' %}">
+        <span aria-hidden="true">&larr;</span>
+        <span>Back to invoices</span>
+      </a>
+      <div class="page-header__title-row">
+        <h1 class="page-header__title">
+          Invoice {{ invoice.invoice_number|default:invoice.pk }}
+        </h1>
+        {% if invoice.is_cancelled %}
+          {% include "includes/status_badge.html" with label="Cancelled" tone="danger" %}
+        {% elif invoice.issued_at %}
+          {% include "includes/status_badge.html" with label="Issued" tone="gold" %}
+        {% else %}
+          {% include "includes/status_badge.html" with label="Draft" %}
+        {% endif %}
+      </div>
+    </div>
+    <div class="page-header__actions no-print">
+      <button class="btn btn--secondary" type="button" data-print>Print invoice</button>
+      <a class="btn btn--primary" href="{% url 'finance:invoice_pdf' invoice.pk %}">Download PDF</a>
+    </div>
+  </header>
 
-  <p><a href="{% url 'finance:invoice_list' %}">Back to invoices</a></p>
+  <section class="kpi-strip" aria-label="Invoice totals">
+    <div class="kpi-tile">
+      <span class="kpi-tile__label">Total</span>
+      <span class="kpi-tile__value">&pound;{{ invoice.total_amount|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="kpi-tile">
+      <span class="kpi-tile__label">Allocated</span>
+      <span class="kpi-tile__value">&pound;{{ invoice.allocated_amount|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="kpi-tile{% if invoice.balance > 0 %} kpi-tile--gold{% endif %}">
+      <span class="kpi-tile__label">Balance due</span>
+      <span class="kpi-tile__value">&pound;{{ invoice.balance|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="kpi-tile">
+      <span class="kpi-tile__label">Due date</span>
+      <span class="kpi-tile__value">{{ invoice.due_date|date:"d M Y" }}</span>
+    </div>
+  </section>
 
-  <table>
-    <tr><th>Agreement</th><td>{{ invoice.agreement }}</td></tr>
-    <tr><th>Student</th><td>{{ invoice.agreement.booking.student.user.get_full_name|default:invoice.agreement.booking.student.user.email }}</td></tr>
-    <tr><th>Accommodation</th><td>{{ invoice.agreement.booking.accommodation }}</td></tr>
-    <tr><th>Period</th><td>{{ invoice.period_start }} to {{ invoice.period_end }}</td></tr>
-    <tr><th>Due</th><td>{{ invoice.due_date }}</td></tr>
-    <tr><th>Issued</th><td>{{ invoice.issued_at|default:"Not issued" }}</td></tr>
-    <tr><th>Total</th><td>{{ invoice.total_amount }}</td></tr>
-    <tr><th>Allocated</th><td>{{ invoice.allocated_amount }}</td></tr>
-    <tr><th>Balance</th><td><strong>{{ invoice.balance }}</strong></td></tr>
-    <tr><th>Cancelled</th><td>{{ invoice.is_cancelled|yesno:"Yes,No" }}</td></tr>
-  </table>
+  <div class="detail-grid detail-grid--wide-aside">
+    <div>
+      <h2 class="card__title mb-4">Invoice Lines</h2>
+      {% if lines %}
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Description</th>
+                <th scope="col" class="is-num">Amount</th>
+                {% if editable %}<th scope="col" class="is-num no-print"><span class="sr-only">Actions</span></th>{% endif %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for line in lines %}
+                <tr>
+                  <td>{{ line.label }}</td>
+                  <td class="is-num">&pound;{{ line.amount|floatformat:2|intcomma }}</td>
+                  {% if editable %}
+                    <td class="is-num no-print">
+                      <form class="inline-form" method="post"
+                            action="{% url 'finance:invoice_remove_line' invoice.pk line.pk %}">
+                        {% csrf_token %}
+                        <button class="btn btn--danger-outline btn--sm" type="submit">Remove</button>
+                      </form>
+                    </td>
+                  {% endif %}
+                </tr>
+              {% endfor %}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th scope="row">Total</th>
+                <td class="is-num text-gold">
+                  &pound;{{ invoice.total_amount|floatformat:2|intcomma }}
+                </td>
+                {% if editable %}<td class="no-print"></td>{% endif %}
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      {% else %}
+        {% include "includes/empty_state.html" with title="No lines yet" message="Add at least one line before issuing this invoice." %}
+      {% endif %}
 
-  <h2>Lines</h2>
-  {% if lines %}
-    <table>
-      <thead><tr><th>Label</th><th>Amount</th>{% if editable %}<th></th>{% endif %}</tr></thead>
-      <tbody>
-        {% for line in lines %}
-          <tr>
-            <td>{{ line.label }}</td>
-            <td>{{ line.amount }}</td>
-            {% if editable %}
-              <td>
-                <form method="post" action="{% url 'finance:invoice_remove_line' invoice.pk line.pk %}" style="display:inline">
-                  {% csrf_token %}
-                  <button type="submit">Remove</button>
-                </form>
-              </td>
-            {% endif %}
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  {% else %}
-    <p>No lines yet.</p>
-  {% endif %}
+      {% if editable %}
+        <form class="form-section mt-6 no-print" method="post"
+              action="{% url 'finance:invoice_add_line' invoice.pk %}">
+          {% csrf_token %}
+          <h3 class="card__title mb-4">Add a line</h3>
+          <div class="form-grid">
+            {% include "includes/form_field.html" with field=line_form.label %}
+            {% include "includes/form_field.html" with field=line_form.amount %}
+          </div>
+          <div class="form-actions">
+            <button class="btn btn--secondary" type="submit">Add line</button>
+          </div>
+        </form>
+      {% endif %}
 
-  {% if editable %}
-    <h3>Add a line</h3>
-    <form method="post" action="{% url 'finance:invoice_add_line' invoice.pk %}">
-      {% csrf_token %}
-      {{ line_form.as_p }}
-      <button type="submit">Add line</button>
-    </form>
+      <h2 class="card__title mb-4 mt-6">Payments Allocated</h2>
+      {% if allocations %}
+        <div class="table-wrap">
+          <table class="data-table">
+            <colgroup>
+              <col style="width: 30%">
+              <col style="width: 22%">
+              <col style="width: 24%">
+              <col style="width: 24%">
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Receipt</th>
+                <th scope="col">Amount</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="is-num">Received</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for allocation in allocations %}
+                <tr>
+                  <td>
+                    <a class="is-ref" href="{% url 'finance:payment_detail' allocation.payment.pk %}">
+                      {{ allocation.payment.receipt_number }}
+                    </a>
+                  </td>
+                  <td>&pound;{{ allocation.amount|floatformat:2|intcomma }}</td>
+                  <td>
+                    {% if allocation.payment.cancelled_at %}
+                      {% include "includes/status_badge.html" with label="Cancelled" tone="danger" %}
+                    {% else %}
+                      {% include "includes/status_badge.html" with label="Active" tone="gold" %}
+                    {% endif %}
+                  </td>
+                  <td class="is-num text-muted">{{ allocation.payment.paid_on|date:"d M Y" }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="text-sm text-muted">No payments allocated to this invoice.</p>
+      {% endif %}
+    </div>
 
-    <p>
-      <a href="{% url 'finance:invoice_edit' invoice.pk %}">Edit invoice</a>
-    </p>
-    <form method="post" action="{% url 'finance:invoice_issue' invoice.pk %}" style="display:inline">
-      {% csrf_token %}
-      <button type="submit">Issue invoice</button>
-    </form>
-  {% else %}
-    <p><em>This invoice is issued or cancelled and can no longer be edited.</em></p>
-  {% endif %}
+    <aside>
+      <div class="card card--gold">
+        <h2 class="card__title mb-4">Invoice Record</h2>
+        <dl class="record-list">
+          <div class="record-list__row">
+            <dt class="record-list__label">Agreement</dt>
+            {% comment %}
+              Not a link: agreements:detail is limited to admissions roles and
+              occupants, so a finance officer would get a 403.
+            {% endcomment %}
+            <dd class="record-list__value text-gold">{{ invoice.agreement }}</dd>
+          </div>
+          <div class="record-list__row">
+            <dt class="record-list__label">Student</dt>
+            <dd class="record-list__value">
+              {{ invoice.agreement.booking.student.user.get_full_name|default:invoice.agreement.booking.student.user.email }}
+            </dd>
+          </div>
+          <div class="record-list__row">
+            <dt class="record-list__label">Accommodation</dt>
+            <dd class="record-list__value">
+              {{ invoice.agreement.booking.accommodation.floor.building.residence.name }}
+              &middot; {{ invoice.agreement.booking.accommodation.code }}
+            </dd>
+          </div>
+          <div class="record-list__row">
+            <dt class="record-list__label">Billing Period</dt>
+            <dd class="record-list__value">
+              <span class="nowrap">{{ invoice.period_start|date:"d M Y" }}</span> &ndash;
+              <span class="nowrap">{{ invoice.period_end|date:"d M Y" }}</span>
+            </dd>
+          </div>
+          <div class="record-list__row">
+            <dt class="record-list__label">Issued</dt>
+            <dd class="record-list__value">
+              {{ invoice.issued_at|date:"d M Y"|default:"Not issued" }}
+            </dd>
+          </div>
+        </dl>
 
-  {% if not invoice.is_cancelled %}
-    <form method="post" action="{% url 'finance:invoice_cancel' invoice.pk %}" style="display:inline">
-      {% csrf_token %}
-      <button type="submit">Cancel invoice</button>
-    </form>
-  {% endif %}
+        {% if editable %}
+          <p class="text-sm text-muted mt-4 mb-4">
+            This invoice is still a draft. Issuing it locks the lines.
+          </p>
+          <div class="form-actions no-print">
+            <a class="btn btn--secondary btn--sm" href="{% url 'finance:invoice_edit' invoice.pk %}">
+              Edit invoice
+            </a>
+            <form class="inline-form" method="post" action="{% url 'finance:invoice_issue' invoice.pk %}">
+              {% csrf_token %}
+              <button class="btn btn--primary btn--sm" type="submit">Issue invoice</button>
+            </form>
+          </div>
+        {% elif invoice.is_cancelled %}
+          <p class="text-sm text-muted mt-4">
+            This invoice was cancelled. It is retained so the financial history stays complete.
+          </p>
+        {% else %}
+          <p class="text-sm text-muted mt-4">
+            Issued invoices are locked for audit integrity.
+          </p>
+        {% endif %}
 
-  <h2>Payments allocated</h2>
-  {% if allocations %}
-    <table>
-      <thead><tr><th>Receipt</th><th>Amount</th><th>Status</th></tr></thead>
-      <tbody>
-        {% for allocation in allocations %}
-          <tr>
-            <td><a href="{% url 'finance:payment_detail' allocation.payment.pk %}">{{ allocation.payment.receipt_number }}</a></td>
-            <td>{{ allocation.amount }}</td>
-            <td>{% if allocation.payment.cancelled_at %}Cancelled{% else %}Active{% endif %}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  {% else %}
-    <p>No payments allocated to this invoice.</p>
-  {% endif %}
-
-  <a href="{% url 'finance:invoice_pdf' invoice.pk %}">Download PDF</a>
-  <button type="button" onclick="window.print()">Print invoice</button>
+        {% if not invoice.is_cancelled %}
+          <form class="mt-4 no-print" method="post" action="{% url 'finance:invoice_cancel' invoice.pk %}">
+            {% csrf_token %}
+            <button class="btn btn--danger-outline btn--full btn--sm" type="submit">
+              Cancel invoice
+            </button>
+          </form>
+        {% endif %}
+      </div>
+    </aside>
+  </div>
 {% endblock %}
