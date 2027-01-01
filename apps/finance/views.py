@@ -905,6 +905,14 @@ def payment_receipt_pdf(request, pk):
 @login_required
 @role_required(*FINANCE_ROLES)
 def invoice_export_csv(request):
+    """Export invoices, honouring the finance report's residence and date filters.
+
+    The report page links here with its own query string. Ignoring it would hand
+    back the whole ledger from a screen showing one residence, so the download
+    is scoped exactly the way `finance_report` scopes invoices: by residence and
+    by due date. `as_of` is not applied -- it moves the overdue cut-off on the
+    report and says nothing about which invoices belong in the file.
+    """
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = 'attachment; filename="invoices.csv"'
     writer = csv.writer(response)
@@ -922,15 +930,25 @@ def invoice_export_csv(request):
             "Cancelled",
         ]
     )
-    invoices = (
-        invoices_with_totals()
-        .select_related(
-            "agreement__booking__student__user",
-            "agreement__booking__accommodation",
-        )
-        .order_by("due_date", "id")
+    invoices = invoices_with_totals().select_related(
+        "agreement__booking__student__user",
+        "agreement__booking__accommodation",
     )
-    for inv in invoices:
+    residence_text = request.GET.get("residence", "").strip()
+    if residence_text.isdigit():
+        invoices = invoices.filter(
+            agreement__booking__accommodation__floor__building__residence_id=int(
+                residence_text
+            )
+        )
+    date_from = _parse_iso_date(request.GET.get("date_from", "").strip())
+    if date_from is not None:
+        invoices = invoices.filter(due_date__gte=date_from)
+    date_to = _parse_iso_date(request.GET.get("date_to", "").strip())
+    if date_to is not None:
+        invoices = invoices.filter(due_date__lte=date_to)
+
+    for inv in invoices.order_by("due_date", "id"):
         writer.writerow(
             [
                 inv.invoice_number or "",

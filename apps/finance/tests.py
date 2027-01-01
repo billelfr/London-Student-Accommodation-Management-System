@@ -9,9 +9,11 @@ Constraint violations are database-level, so each one is wrapped in its own
 Run on PostgreSQL, not SQLite, per docs/conventions.md.
 """
 
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
@@ -516,6 +518,257 @@ class FinanceReportTests(FinanceViewFixtureMixin, TestCase):
         self.client.force_login(self.accommodation_officer)
         response = self.client.get(reverse("finance:report"))
         self.assertEqual(response.status_code, 403)
+
+
+class FinanceReportPageTests(FinanceViewFixtureMixin, TestCase):
+    """Rendering contract for the styled finance report (task FE-17)."""
+
+    def issued_invoice(self, amount="300.00", **overrides):
+        invoice = self.invoice_with_line(amount, **overrides)
+        invoice.issued_at = timezone.now()
+        invoice.save(update_fields=["issued_at"])
+        return invoice
+
+    def make_other_residence_invoice(self, amount="750.00", **overrides):
+        """An issued invoice in a residence other than the fixture's.
+
+        `make_rival_agreement` reuses `self.room`, so it cannot prove anything
+        about a residence filter -- both invoices would land in the same one.
+        """
+        residence = Residence.objects.create(
+            code="FIN2",
+            name="Camden Court",
+            address="9 Camden Road",
+            borough="Camden",
+            postcode="NW1 9AA",
+        )
+        building = Building.objects.create(residence=residence, name="Block C")
+        floor = Floor.objects.create(building=building, floor_number=1)
+        room = Accommodation.objects.create(
+            code="FIN2-C-101",
+            floor=floor,
+            type=AccommodationType.objects.create(name="Ensuite", capacity=1),
+            room_number="101",
+            capacity=1,
+        )
+        other_student = register_student(
+            email="camden_student@example.com",
+            password="StrongPass123!",
+            first_name="Mei",
+            last_name="Zhou",
+        )
+        booking = Booking.objects.create(
+            student=other_student,
+            accommodation=room,
+            start_date=date(2026, 9, 15),
+            end_date=date(2027, 6, 15),
+        )
+        agreement = Agreement.objects.create(
+            booking=booking,
+            rent_amount=Decimal("300.00"),
+            billing_unit=BillingUnit.WEEK,
+        )
+        values = {
+            "agreement": agreement,
+            "invoice_number": None,
+            "period_start": date(2026, 9, 15),
+            "period_end": date(2026, 10, 14),
+            "due_date": date(2026, 9, 1),
+            "issued_at": timezone.now(),
+        }
+        values.update(overrides)
+        invoice = Invoice.objects.create(**values)
+        InvoiceLine.objects.create(
+            invoice=invoice, label="Rent", amount=Decimal(amount)
+        )
+        return residence, invoice
+
+    def test_every_designed_section_is_present(self):
+        self.issued_invoice("300.00", due_date=date(2026, 1, 1))
+        self.login_finance()
+
+        response = self.client.get(reverse("finance:report"))
+
+        self.assertEqual(response.status_code, 200)
+        for heading in (
+            "Finance Report",
+            "Billing Breakdown",
+            "Payment Allocation Breakdown",
+            "Deposits Ledger",
+            "Largest Student Balances",
+            "Overdue Invoices",
+        ):
+            self.assertContains(response, heading)
+        for label in (
+            "Active invoices",
+            "Total billed",
+            "Outstanding",
+            "Deposits held",
+        ):
+            self.assertContains(response, label)
+
+    def test_bars_carry_a_palette_tone_and_a_one_decimal_share(self):
+        """The design shows 76.5%, not 77% -- the width must keep its decimal."""
+        invoice = self.issued_invoice("300.00", due_date=date(2026, 1, 1))
+        payment = self.make_payment(amount=Decimal("100.00"))
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=invoice, amount="100.00"
+        )
+        self.login_finance()
+
+        response = self.client.get(reverse("finance:report"), {"as_of": "2026-06-01"})
+
+        collected, unpaid, overdue = response.context["billing_bars"]
+        self.assertEqual(collected["label"], "Collected")
+        self.assertEqual(collected["tone"], "gold")
+        self.assertEqual(collected["percent"], 33.3)
+        self.assertEqual(unpaid["label"], "Current unpaid")
+        self.assertEqual(unpaid["tone"], "neutral")
+        self.assertEqual(overdue["label"], "Overdue")
+        self.assertEqual(overdue["tone"], "danger")
+        self.assertEqual(overdue["percent"], 66.7)
+        self.assertContains(response, "width: 33.3%")
+        self.assertContains(response, "width: 66.7%")
+
+    def test_empty_ledger_renders_zero_bars_instead_of_dividing_by_zero(self):
+        self.login_finance()
+
+        response = self.client.get(reverse("finance:report"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [row["percent"] for row in response.context["billing_bars"]],
+            [0.0, 0.0, 0.0],
+        )
+        self.assertContains(response, "width: 0.0%")
+
+    def test_a_share_can_never_exceed_its_own_track(self):
+        """An over-allocated invoice makes `collected` exceed `billed`."""
+        invoice = self.issued_invoice("100.00", due_date=date(2026, 1, 1))
+        payment = self.make_payment(amount=Decimal("250.00"))
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=invoice, amount="250.00"
+        )
+        self.login_finance()
+
+        response = self.client.get(reverse("finance:report"))
+
+        collected = response.context["billing_bars"][0]
+        self.assertEqual(collected["percent"], 100.0)
+
+    def test_export_link_carries_the_active_filters(self):
+        residence, _ = self.make_other_residence_invoice()
+        self.login_finance()
+
+        response = self.client.get(
+            reverse("finance:report"),
+            {"residence": residence.pk, "date_from": "2026-01-01"},
+        )
+
+        href = re.search(
+            r'href="([^"]*invoices/export/csv/[^"]*)"', response.content.decode()
+        )
+        self.assertIsNotNone(href, "the Export CSV button is missing from the header")
+        query = urlparse(href.group(1).replace("&amp;", "&")).query
+        self.assertEqual(
+            parse_qs(query),
+            {"residence": [str(residence.pk)], "date_from": ["2026-01-01"]},
+        )
+
+    def test_csv_export_is_scoped_to_the_filtered_residence(self):
+        self.issued_invoice("500.00", due_date=date(2026, 9, 1))
+        residence, _ = self.make_other_residence_invoice("750.00")
+        self.login_finance()
+
+        everything = self.client.get(reverse("finance:invoice_export_csv"))
+        scoped = self.client.get(
+            reverse("finance:invoice_export_csv"), {"residence": residence.pk}
+        )
+
+        self.assertIn("500.00", everything.content.decode())
+        self.assertIn("750.00", everything.content.decode())
+        self.assertIn("750.00", scoped.content.decode())
+        self.assertNotIn("500.00", scoped.content.decode())
+
+    def test_csv_export_is_scoped_to_the_filtered_due_dates(self):
+        self.issued_invoice("120.00", due_date=date(2026, 1, 15))
+        self.issued_invoice("340.00", due_date=date(2026, 11, 20))
+        self.login_finance()
+
+        body = self.client.get(
+            reverse("finance:invoice_export_csv"),
+            {"date_from": "2026-06-01", "date_to": "2026-12-31"},
+        ).content.decode()
+
+        self.assertIn("340.00", body)
+        self.assertNotIn("120.00", body)
+
+    def test_overdue_card_lists_each_overdue_invoice_with_its_due_date(self):
+        overdue = self.issued_invoice("280.00", due_date=date(2026, 1, 1))
+        self.login_finance()
+
+        response = self.client.get(reverse("finance:report"), {"as_of": "2026-06-01"})
+
+        self.assertContains(response, "1 overdue")
+        self.assertContains(response, "Due 01 Jan 2026")
+        self.assertContains(
+            response, reverse("finance:invoice_detail", args=[overdue.pk])
+        )
+        self.assertContains(response, "kpi-tile--danger")
+
+    def test_overdue_tile_stays_neutral_when_nothing_is_overdue(self):
+        self.issued_invoice("280.00", due_date=date(2027, 12, 1))
+        self.login_finance()
+
+        response = self.client.get(reverse("finance:report"), {"as_of": "2026-06-01"})
+
+        self.assertNotContains(response, "kpi-tile--danger")
+        self.assertContains(response, "Nothing overdue as at 01 Jun 2026")
+
+    def test_residence_filter_explains_the_missing_payment_bars(self):
+        residence, _ = self.make_other_residence_invoice()
+        self.login_finance()
+
+        response = self.client.get(
+            reverse("finance:report"), {"residence": residence.pk}
+        )
+
+        self.assertEqual(response.context["payment_bars"], [])
+        self.assertContains(response, "cannot be split by residence")
+
+    def test_filter_caveats_appear_only_once_a_filter_is_applied(self):
+        residence, _ = self.make_other_residence_invoice()
+        self.login_finance()
+
+        unfiltered = self.client.get(reverse("finance:report"))
+        filtered = self.client.get(
+            reverse("finance:report"), {"residence": residence.pk}
+        )
+
+        self.assertNotContains(unfiltered, "report-note")
+        self.assertContains(filtered, "report-note")
+
+    def test_invalid_dates_are_reported_on_the_page(self):
+        self.login_finance()
+
+        response = self.client.get(
+            reverse("finance:report"),
+            {"as_of": "nonsense", "date_from": "also-bad"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "could not be read")
+        self.assertContains(response, "have been ignored")
+
+    def test_page_renders_no_stray_template_syntax(self):
+        """A multi-line `{# #}` is not a comment in Django and leaks onto the page."""
+        self.issued_invoice("300.00", due_date=date(2026, 1, 1))
+        self.login_finance()
+
+        html = self.client.get(reverse("finance:report")).content.decode()
+
+        for token in ("{#", "#}", "{%", "%}"):
+            self.assertNotIn(token, html)
 
 
 class InvoiceCrudTests(FinanceViewFixtureMixin, TestCase):

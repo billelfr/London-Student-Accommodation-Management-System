@@ -1,0 +1,272 @@
+/* ==========================================================================
+   Parlour (LSAMS) Report Pages
+   Owner: Dev-4 (finance). Loaded per page via {% block extra_css %}, so these
+   rules never reach a screen that does not opt in.
+   ========================================================================== */
+
+/* ---- Page Header ----
+   The date reads as a caption hanging off the title, so it sits on the
+   title's baseline rather than centred against it, and stays grey: gold
+   would make it compete with the Export button for the eye. Scoped to this
+   page -- includes/page_header.html stacks its meta on its own line, where
+   the Lead's gold still works. */
+.report-header__title-row {
+  align-items: baseline;
+}
+
+.report-header__title-row .page-header__meta {
+  color: var(--text-muted);
+}
+
+/* ---- Filter Bar ----
+   Four fields on one line with the actions tucked in beside them. No bottom
+   rule here: the KPI strip below draws its own top border, and two rules a
+   few pixels apart read as a mistake. */
+.report-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+/* .form-field carries stacking margin for vertical forms; on one row it only
+   pushes the controls off the button's baseline. */
+.report-filters .form-field {
+  margin-bottom: 0;
+}
+
+.report-filters__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* Not .link-action: that one is a gold call-to-action with an underline rule,
+   which out-shouts the button it sits next to. Clear is a quiet escape hatch,
+   so it is small, grey, and level with the button's middle. */
+.report-filters__clear {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.report-filters__clear:hover {
+  color: var(--gold-primary);
+}
+
+/* --gold-border is a dim bronze meant for resting card edges; on a control
+   the user is supposed to press it disappears against the canvas. */
+.report-filters .btn--gold-outline {
+  border-color: var(--gold-muted);
+}
+
+/* ---- Report Sections ---- */
+.report-block > h2 {
+  margin-bottom: var(--space-5);
+}
+
+.report-block > h3 {
+  margin-bottom: var(--space-4);
+}
+
+.report-block + .report-block {
+  padding-top: var(--space-6);
+  margin-top: var(--space-6);
+  border-top: 1px solid var(--gold-border-soft);
+}
+
+.report-note {
+  padding-top: var(--space-5);
+  margin: var(--space-6) 0 0;
+  border-top: 1px solid var(--gold-border-soft);
+}
+
+/* The aside stacks two unrelated panels; a card already has its own outline,
+   so they are separated by space rather than another rule. */
+.report-aside > * + * {
+  margin-top: var(--space-6);
+}
+
+/* ---- Horizontal Breakdown Bars ---- */
+.bar-chart {
+  /* Scoped here rather than in tokens.css: the neutral bar is the only place
+     in the system that needs a fill reading as "counted but not collected". */
+  --bar-neutral: #55657f;
+}
+
+.bar-row + .bar-row {
+  margin-top: var(--space-5);
+}
+
+.bar-row__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.bar-row__label {
+  color: var(--text-secondary);
+}
+
+.bar-row__value {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The full-width rail is the unfilled remainder, so it has to be readable in
+   its own right: at 50% the eye should see half colour and half channel.
+   Pure black rather than a tinted dark -- the canvas is already #0b111e, so
+   anything softer collapses into it. The hairline highlight along the bottom
+   inner edge is what makes the rail read as carved in rather than painted on. */
+.bar-row__track {
+  height: 9px;
+  border-radius: var(--radius-pill);
+  background: #000;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.9),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* The lit top edge sits the fill inside the channel instead of on top of it. */
+.bar-row__fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--bar-neutral);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.bar-row--gold .bar-row__fill {
+  background: var(--gold-primary);
+}
+
+.bar-row--danger .bar-row__fill {
+  background: var(--status-danger-text);
+}
+
+.bar-row--danger .bar-row__label,
+.bar-row--danger .bar-row__value {
+  color: var(--status-danger-text);
+}
+
+/* ---- Deposits Ledger Strip ---- */
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--gold-border-soft);
+}
+
+.stat-row__label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.stat-row__value {
+  display: block;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Largest Student Balances ----
+   A compact ranking, not a ledger: row rules make the narrow aside column
+   look striped, so only the header keeps its rule. Qualified with .data-table
+   so these beat the (0,1,1) component rules regardless of load order. */
+.data-table.balances-table td {
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 0;
+}
+
+/* ---- Overdue Invoices Card ---- */
+.overdue-card {
+  /* The card outline is already crimson; row rules at the same strength turn
+     the list into a grid. */
+  --overdue-rule: rgba(239, 68, 68, 0.22);
+}
+
+.overdue-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.overdue-list__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+}
+
+.overdue-list__row:first-child {
+  padding-top: 0;
+}
+
+.overdue-list__row:last-child {
+  padding-bottom: 0;
+}
+
+.overdue-list__row + .overdue-list__row {
+  border-top: 1px solid var(--overdue-rule);
+}
+
+.overdue-list__ref {
+  min-width: 0;
+}
+
+.overdue-list__due {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.overdue-list__amount {
+  color: var(--status-danger-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- Breakpoints ---- */
+@media (max-width: 1023px) {
+  .report-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .report-filters__actions {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 599px) {
+  .report-filters {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Bar fills are the only data in the chart, so they have to survive the
+   browser's default "drop backgrounds when printing". */
+@media print {
+  /* The shading exists to separate the bar from a near-black canvas. On paper
+     that logic inverts: the black rail would print as a solid bar and read as
+     100% filled, so the remainder becomes a light grey instead. */
+  .bar-row__track {
+    background: #e5e7eb;
+    box-shadow: none;
+  }
+
+  .bar-row__fill {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    box-shadow: none;
+  }
+}
