@@ -89,12 +89,25 @@ class MaintenanceTriageForm(forms.ModelForm):
     """Staff edits to an existing request.
 
     Status is a plain field here; the allowed-transition table is P3-05's work.
+
+    `description` is deliberately not editable (BE-FE-05): it is the resident's
+    own account of the fault, and triage observations now belong in
+    `internal_triage_note`. `category` stays, because the SLA deadline is
+    derived from its target hours -- without it a misfiled request would be
+    stuck against the wrong target for good.
     """
 
     class Meta:
         model = MaintenanceRequest
-        fields = ("category", "urgency", "status", "description")
-        widgets = {"description": forms.Textarea(attrs={"rows": 4})}
+        fields = ("category", "status", "urgency", "internal_triage_note")
+        widgets = {
+            "internal_triage_note": forms.Textarea(
+                attrs={
+                    "rows": 3,
+                    "placeholder": "Record contractor access details or resident update...",
+                }
+            )
+        }
 
 
 class WorkOrderForm(forms.ModelForm):

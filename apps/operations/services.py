@@ -144,6 +144,7 @@ def triage_maintenance_request(
     urgency=None,
     status=None,
     description=None,
+    internal_triage_note=None,
     actor,
     block_start_date=None,
 ) -> MaintenanceRequest:
@@ -157,6 +158,8 @@ def triage_maintenance_request(
         request_obj.urgency = urgency
     if description is not None:
         request_obj.description = description
+    if internal_triage_note is not None:
+        request_obj.internal_triage_note = internal_triage_note
     request_obj.status = new_status
 
     if new_status in (RequestStatus.RESOLVED, RequestStatus.CLOSED):

@@ -1,96 +1,264 @@
 {% extends "base.html" %}
+{% load humanize static %}
+
+{% block title %}Finance Report — Parlour{% endblock %}
+
+{% block extra_css %}
+  <link rel="stylesheet" href="{% static 'css/pages/reports.css' %}">
+{% endblock %}
+
 {% block content %}
-<h1>Finance report</h1>
-<form method="get">
-  <label for="as-of">As of</label>
-  <input id="as-of" type="date" name="as_of" value="{{ as_of_text }}">
-  <label for="residence">Residence</label>
-  <select id="residence" name="residence">
-    <option value="">All residences</option>
-    {% for residence in residences %}
-      <option value="{{ residence.pk }}" {% if selected_residence == residence.pk|stringformat:"s" %}selected{% endif %}>{{ residence.name }}</option>
-    {% endfor %}
-  </select>
-  <label for="date-from">From</label>
-  <input id="date-from" type="date" name="date_from" value="{{ date_from_text }}">
-  <label for="date-to">To</label>
-  <input id="date-to" type="date" name="date_to" value="{{ date_to_text }}">
-  <button type="submit">Apply filters</button>
-  <a href="{% url 'finance:report' %}">Clear</a>
-</form>
-{% if invalid_as_of %}
-  <p>Invalid date; showing {{ as_of }} instead.</p>
-{% else %}
-  <p>As of {{ as_of }}</p>
-{% endif %}
-{% if invalid_date_from or invalid_date_to %}
-  <p>One or more invalid range dates were ignored.</p>
-{% endif %}
-<p>The overdue and due-date totals use the "As of" date. Date range filters apply to invoice due dates and payment dates; residence filters scope invoices, deposits, and payment allocations. Deposit totals remain ledger totals for the selected residence.</p>
+  {% comment %}
+    Inline header rather than includes/page_header.html: that partial has no
+    slot for an action button and includes/* is Lead-owned during Phase 2.
+    Same .page-header classes, so the divider and spacing stay consistent.
+  {% endcomment %}
+  <header class="page-header">
+    <div class="page-header__left">
+      <div class="page-header__title-row report-header__title-row">
+        <h1 class="page-header__title">Finance Report</h1>
+        <span class="page-header__meta">As of {{ as_of|date:"d M Y" }}</span>
+      </div>
+    </div>
+    <div class="page-header__actions no-print">
+      {% comment %}
+        Carry the live filters into the download so the file matches the
+        figures on screen; invoice_export_csv reads residence/date_from/date_to.
+      {% endcomment %}
+      <a class="btn btn--primary"
+         href="{% url 'finance:invoice_export_csv' %}{% if request.GET.urlencode %}?{{ request.GET.urlencode }}{% endif %}">
+        Export CSV
+      </a>
+    </div>
+  </header>
 
-<section aria-labelledby="invoice-summary">
-  <h2 id="invoice-summary">Invoices and balances</h2>
-  <p>{{ invoices.invoice_count }} active invoices; billed {{ invoices.billed|floatformat:2 }}; outstanding {{ invoices.outstanding|floatformat:2 }}.</p>
-  <p>{{ invoices.overdue_count }} overdue invoices; overdue balance {{ invoices.overdue_balance|floatformat:2 }}.</p>
-  <h3>Billing breakdown</h3>
-  <table>
-    <thead><tr><th>Category</th><th>Amount</th><th>Share</th></tr></thead>
-    <tbody>
-      {% for row in billing_bars %}
-        <tr>
-          <td>{{ row.label }}</td>
-          <td>{{ row.amount|floatformat:2 }}</td>
-          <td style="width:200px">
-            <div style="background:{{ row.color }}; height:10px; width:{{ row.percent }}%"></div>
-            {{ row.percent }}%
-          </td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  <h3>Largest student balances</h3>
-  <table>
-    <thead><tr><th>Student</th><th>Email</th><th>Balance</th></tr></thead>
-    <tbody>{% for row in student_balances %}
-      <tr><td>{{ row.agreement__booking__student__user__first_name }} {{ row.agreement__booking__student__user__last_name }}</td><td>{{ row.agreement__booking__student__user__email }}</td><td>{{ row.balance|floatformat:2 }}</td></tr>
-    {% empty %}<tr><td colspan="3">No outstanding balances.</td></tr>{% endfor %}</tbody>
-  </table>
-  <h3>Overdue invoices</h3>
-  <ul>{% for invoice in overdue_invoices %}<li><a href="{% url 'finance:invoice_detail' invoice.pk %}">{{ invoice.invoice_number }}</a> — due {{ invoice.due_date }}, balance {{ invoice.balance|floatformat:2 }}</li>
-    {% empty %}<li>No overdue invoices.</li>{% endfor %}</ul>
-</section>
-
-<section aria-labelledby="payment-summary">
-  <h2 id="payment-summary">Payments</h2>
-  {% if payments.residence_filtered %}
-    <p>{{ payments.payment_count }} active payments with allocations to this residence; allocated {{ payments.allocated|floatformat:2 }}.</p>
-    <p>Payments are student-level records, so total received, unapplied cash, and cancelled counts are shown only on the unfiltered report (clear the residence filter to inspect them).</p>
-  {% else %}
-    <p>{{ payments.payment_count }} active payments; received {{ payments.received|floatformat:2 }}; allocated {{ payments.allocated|floatformat:2 }}; unapplied {{ payments.unapplied|floatformat:2 }}. Cancelled payments: {{ payments.cancelled_count }}.</p>
-    <h3>Allocation breakdown</h3>
-    <table>
-      <thead><tr><th>Category</th><th>Amount</th><th>Share</th></tr></thead>
-      <tbody>
-        {% for row in payment_bars %}
-          <tr>
-            <td>{{ row.label }}</td>
-            <td>{{ row.amount|floatformat:2 }}</td>
-            <td style="width:200px">
-              <div style="background:{{ row.color }}; height:10px; width:{{ row.percent }}%"></div>
-              {{ row.percent }}%
-            </td>
-          </tr>
+  <form class="report-filters no-print" method="get">
+    <div class="form-field">
+      <label class="form-label" for="as-of">As of</label>
+      <input id="as-of" type="date" name="as_of" value="{{ as_of_text }}">
+    </div>
+    <div class="form-field">
+      <label class="form-label" for="residence">Residence</label>
+      <select id="residence" name="residence">
+        <option value="">All residences</option>
+        {% for residence in residences %}
+          <option value="{{ residence.pk }}"
+                  {% if selected_residence == residence.pk|stringformat:"s" %}selected{% endif %}>
+            {{ residence.name }}
+          </option>
         {% endfor %}
-      </tbody>
-    </table>
-  {% endif %}
-  <ul>{% for payment in recent_payments %}<li><a href="{% url 'finance:payment_detail' payment.pk %}">{{ payment.reference }}</a> — {{ payment.student.user.get_full_name|default:payment.student.user.email }}, {{ payment.amount|floatformat:2 }}, {{ payment.paid_on }}</li>
-    {% empty %}<li>No payments recorded.</li>{% endfor %}</ul>
-</section>
+      </select>
+    </div>
+    <div class="form-field">
+      <label class="form-label" for="date-from">From</label>
+      <input id="date-from" type="date" name="date_from" value="{{ date_from_text }}">
+    </div>
+    <div class="form-field">
+      <label class="form-label" for="date-to">To</label>
+      <input id="date-to" type="date" name="date_to" value="{{ date_to_text }}">
+    </div>
+    <div class="report-filters__actions">
+      <button class="btn btn--gold-outline" type="submit">Apply filters</button>
+      <a class="report-filters__clear" href="{% url 'finance:report' %}">Clear</a>
+    </div>
+  </form>
 
-<section aria-labelledby="deposit-summary">
-  <h2 id="deposit-summary">Deposits</h2>
-  <p>{{ deposits.deposit_count }} deposits; required {{ deposits.required|floatformat:2 }}; received {{ deposits.received|floatformat:2 }}; deducted {{ deposits.deducted|floatformat:2 }}; refunded {{ deposits.refunded|floatformat:2 }}; currently held {{ deposits.held|floatformat:2 }}.</p>
-  <p>Awaiting receipt: {{ deposits.awaiting_count }} ({{ deposits.awaiting_amount|floatformat:2 }}); held: {{ deposits.held_count }}; refunded: {{ deposits.refunded_count }}.</p>
-</section>
+  {% if invalid_as_of or invalid_date_from or invalid_date_to %}
+    <div class="alert alert--warning no-print" role="status">
+      {% if invalid_as_of %}
+        That &ldquo;As of&rdquo; date could not be read, so the report is dated
+        {{ as_of|date:"d M Y" }}.
+      {% endif %}
+      {% if invalid_date_from or invalid_date_to %}
+        One or more range dates were invalid and have been ignored.
+      {% endif %}
+    </div>
+  {% endif %}
+
+  <section class="kpi-strip" aria-label="Finance totals">
+    <div class="kpi-tile">
+      <span class="kpi-tile__label">Active invoices</span>
+      <span class="kpi-tile__value">{{ invoices.invoice_count }}</span>
+    </div>
+    <div class="kpi-tile">
+      <span class="kpi-tile__label">Total billed</span>
+      <span class="kpi-tile__value">&pound;{{ invoices.billed|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="kpi-tile kpi-tile--gold">
+      <span class="kpi-tile__label">Outstanding</span>
+      <span class="kpi-tile__value">&pound;{{ invoices.outstanding|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="kpi-tile{% if invoices.overdue_count %} kpi-tile--danger{% endif %}">
+      <span class="kpi-tile__label">Overdue ({{ invoices.overdue_count }})</span>
+      <span class="kpi-tile__value">&pound;{{ invoices.overdue_balance|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="kpi-tile">
+      <span class="kpi-tile__label">Deposits held</span>
+      <span class="kpi-tile__value">&pound;{{ deposits.held|floatformat:2|intcomma }}</span>
+    </div>
+  </section>
+
+  <div class="detail-grid detail-grid--wide-aside">
+    <div class="report-main">
+      <section class="report-block" aria-labelledby="billing-breakdown">
+        <h2 id="billing-breakdown">Billing Breakdown</h2>
+        <div class="bar-chart">
+          {% for row in billing_bars %}
+            <div class="bar-row bar-row--{{ row.tone }}">
+              <div class="bar-row__head">
+                <span class="bar-row__label">{{ row.label }}</span>
+                <span class="bar-row__value">
+                  &pound;{{ row.amount|floatformat:2|intcomma }} &middot; {{ row.percent|floatformat:1 }}%
+                </span>
+              </div>
+              {% comment %}
+                floatformat:"1u" keeps the width unlocalised -- a locale that
+                writes "76,5" would make the inline style invalid.
+              {% endcomment %}
+              <div class="bar-row__track">
+                <div class="bar-row__fill" style="width: {{ row.percent|floatformat:'1u' }}%"></div>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="report-block" aria-labelledby="allocation-breakdown">
+        <h2 id="allocation-breakdown">Payment Allocation Breakdown</h2>
+        {% if payments.residence_filtered %}
+          <p class="text-sm text-muted">
+            {{ payments.payment_count }} payment{{ payments.payment_count|pluralize }}
+            allocated to this residence, totalling
+            &pound;{{ payments.allocated|floatformat:2|intcomma }}.
+          </p>
+          <p class="text-sm text-muted mb-0">
+            Payments are recorded per student, so total received and unapplied cash
+            cannot be split by residence without double-counting a split payment or
+            hiding an unallocated one. Clear the residence filter to see them.
+          </p>
+        {% else %}
+          <div class="bar-chart">
+            {% for row in payment_bars %}
+              <div class="bar-row bar-row--{{ row.tone }}">
+                <div class="bar-row__head">
+                  <span class="bar-row__label">{{ row.label }}</span>
+                  <span class="bar-row__value">
+                    &pound;{{ row.amount|floatformat:2|intcomma }} &middot; {{ row.percent|floatformat:1 }}%
+                  </span>
+                </div>
+                <div class="bar-row__track">
+                  <div class="bar-row__fill" style="width: {{ row.percent|floatformat:'1u' }}%"></div>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </section>
+
+      <section class="report-block" aria-labelledby="deposits-ledger">
+        <h3 id="deposits-ledger">Deposits Ledger</h3>
+        <div class="stat-row">
+          <div>
+            <span class="stat-row__label">Required</span>
+            <span class="stat-row__value">&pound;{{ deposits.required|floatformat:2|intcomma }}</span>
+          </div>
+          <div>
+            <span class="stat-row__label">Received</span>
+            <span class="stat-row__value">&pound;{{ deposits.received|floatformat:2|intcomma }}</span>
+          </div>
+          <div>
+            <span class="stat-row__label">Deducted</span>
+            <span class="stat-row__value">&pound;{{ deposits.deducted|floatformat:2|intcomma }}</span>
+          </div>
+          <div>
+            <span class="stat-row__label">Refunded</span>
+            <span class="stat-row__value">&pound;{{ deposits.refunded|floatformat:2|intcomma }}</span>
+          </div>
+          <div>
+            <span class="stat-row__label">Held</span>
+            <span class="stat-row__value">&pound;{{ deposits.held|floatformat:2|intcomma }}</span>
+          </div>
+        </div>
+      </section>
+
+      {% if selected_residence or date_from_text or date_to_text %}
+        {% comment %}
+          Only shown once a filter is on: the unfiltered report matches the
+          design, and these caveats only matter when a filter is narrowing it.
+        {% endcomment %}
+        <p class="report-note text-xs text-muted">
+          Date filters apply to invoice due dates and payment dates; the residence
+          filter scopes invoices, deposits and payment allocations. Deposit totals
+          stay ledger totals for the selected residence. Overdue figures use the
+          &ldquo;As of&rdquo; date.
+        </p>
+      {% endif %}
+    </div>
+
+    <aside class="report-aside">
+      <section aria-labelledby="student-balances">
+        <h2 id="student-balances">Largest Student Balances</h2>
+        {% if student_balances %}
+          <div class="table-wrap">
+            <table class="data-table balances-table">
+              <thead>
+                <tr>
+                  <th scope="col">Student</th>
+                  <th scope="col">Email</th>
+                  <th scope="col" class="is-num">Balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row in student_balances %}
+                  <tr>
+                    {% with first=row.agreement__booking__student__user__first_name last=row.agreement__booking__student__user__last_name %}
+                      <td>{% if first or last %}{{ first }} {{ last }}{% else %}&mdash;{% endif %}</td>
+                    {% endwith %}
+                    <td class="text-muted">{{ row.agreement__booking__student__user__email }}</td>
+                    <td class="is-num">&pound;{{ row.balance|floatformat:2|intcomma }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="text-sm text-muted mb-0">No outstanding student balances.</p>
+        {% endif %}
+      </section>
+
+      <section class="card card--danger overdue-card" aria-labelledby="overdue-invoices">
+        <div class="card__header">
+          <h2 class="card__title" id="overdue-invoices">Overdue Invoices</h2>
+          {% if invoices.overdue_count %}
+            {% comment %}
+              Written out rather than includes/status_badge.html: that partial
+              takes a fixed `label` string and cannot compose the count.
+            {% endcomment %}
+            <span class="badge badge--danger">{{ invoices.overdue_count }} overdue</span>
+          {% endif %}
+        </div>
+        {% if overdue_invoices %}
+          <ul class="overdue-list">
+            {% for invoice in overdue_invoices %}
+              <li class="overdue-list__row">
+                <span class="overdue-list__ref">
+                  <a href="{% url 'finance:invoice_detail' invoice.pk %}">
+                    {{ invoice.invoice_number|default:invoice.pk }}
+                  </a>
+                  <span class="overdue-list__due">Due {{ invoice.due_date|date:"d M Y" }}</span>
+                </span>
+                <span class="overdue-list__amount">
+                  &pound;{{ invoice.balance|floatformat:2|intcomma }}
+                </span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="text-sm text-muted mb-0">
+            Nothing overdue as at {{ as_of|date:"d M Y" }}.
+          </p>
+        {% endif %}
+      </section>
+    </aside>
+  </div>
 {% endblock %}

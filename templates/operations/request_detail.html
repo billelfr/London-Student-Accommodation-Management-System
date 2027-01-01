@@ -1,68 +1,194 @@
 {% extends "base.html" %}
+{% load static %}
+
+{% block title %}Request {{ request_obj.request_number }} — Parlour{% endblock %}
+
+{% block extra_css %}
+  <link rel="stylesheet" href="{% static 'css/pages/operations.css' %}">
+{% endblock %}
 
 {% block content %}
-  <h1>Request {{ request_obj.request_number }}</h1>
+  <header class="page-header">
+    <div class="page-header__left">
+      <a class="page-header__back no-print" href="{% url 'operations:request_list' %}">
+        <span aria-hidden="true">&larr;</span>
+        <span>Back to requests</span>
+      </a>
+      <div class="page-header__title-row">
+        <h1 class="page-header__title">Request {{ request_obj.request_number }}</h1>
+        {% if request_obj.status == 'resolved' or request_obj.status == 'closed' %}
+          {% include "includes/status_badge.html" with label=request_obj.get_status_display tone="success" %}
+        {% elif request_obj.status == 'rejected' %}
+          {% include "includes/status_badge.html" with label=request_obj.get_status_display tone="danger" %}
+        {% else %}
+          {% include "includes/status_badge.html" with label=request_obj.get_status_display tone="gold" %}
+        {% endif %}
+        {% if request_obj.urgency == 'emergency' %}
+          {% include "includes/status_badge.html" with label=request_obj.get_urgency_display tone="danger" %}
+        {% else %}
+          {% include "includes/status_badge.html" with label=request_obj.get_urgency_display %}
+        {% endif %}
+        {% if is_overdue %}
+          {% include "includes/status_badge.html" with label="Overdue" tone="danger" %}
+        {% endif %}
+      </div>
+    </div>
+    <div class="page-header__actions no-print">
+      <button class="btn btn--gold-outline" type="button" data-print>Print</button>
+    </div>
+  </header>
 
-  <p><a href="{% url 'operations:request_list' %}">Back to requests</a></p>
+  <div class="detail-grid detail-grid--wide-aside">
+    <div>
+      <section class="detail-block" aria-labelledby="incident-summary">
+        <h2 id="incident-summary">Incident Summary</h2>
+        <div class="summary-grid">
+          <div>
+            <span class="summary-grid__label">Student</span>
+            <span class="summary-grid__value">
+              {{ request_obj.student.user.get_full_name|default:request_obj.student.user.email }}
+            </span>
+          </div>
+          <div>
+            <span class="summary-grid__label">Residence</span>
+            <span class="summary-grid__value">{{ request_obj.residence.name }}</span>
+          </div>
+          <div>
+            <span class="summary-grid__label">Location</span>
+            <span class="summary-grid__value">
+              {% if request_obj.accommodation %}
+                {{ request_obj.accommodation }}
+              {% elif request_obj.shared_facility %}
+                {{ request_obj.shared_facility.name }}
+              {% else %}
+                Not specified
+              {% endif %}
+            </span>
+          </div>
+          <div>
+            <span class="summary-grid__label">Category</span>
+            <span class="summary-grid__value">
+              {{ request_obj.category.name }}
+              <span class="text-muted">(target {{ request_obj.category.target_hours }}h)</span>
+            </span>
+          </div>
+          <div>
+            <span class="summary-grid__label">Reported</span>
+            <span class="summary-grid__value">
+              {{ request_obj.created_at|date:"d M Y" }} &middot; {{ request_obj.created_at|date:"H:i" }}
+            </span>
+          </div>
+          <div>
+            <span class="summary-grid__label">Target by</span>
+            <span class="summary-grid__value{% if is_overdue %} text-danger{% endif %}">
+              {{ request_obj.deadline|date:"d M Y" }} &middot; {{ request_obj.deadline|date:"H:i" }}
+              {% if is_overdue %}(Overdue){% endif %}
+            </span>
+          </div>
+          {% if request_obj.resolved_at %}
+            <div>
+              <span class="summary-grid__label">Resolved</span>
+              <span class="summary-grid__value">
+                {{ request_obj.resolved_at|date:"d M Y" }} &middot; {{ request_obj.resolved_at|date:"H:i" }}
+              </span>
+            </div>
+          {% endif %}
+        </div>
+      </section>
 
-  <table>
-    <tr><th>Student</th><td>{{ request_obj.student.user.get_full_name|default:request_obj.student.user.email }}</td></tr>
-    <tr><th>Residence</th><td>{{ request_obj.residence.name }}</td></tr>
-    <tr><th>Location</th>
-      <td>
-        {% if request_obj.accommodation %}{{ request_obj.accommodation }}
-        {% elif request_obj.shared_facility %}{{ request_obj.shared_facility.name }}
-        {% else %}Not specified{% endif %}
-      </td>
-    </tr>
-    <tr><th>Category</th><td>{{ request_obj.category.name }} (target {{ request_obj.category.target_hours }}h)</td></tr>
-    <tr><th>Urgency</th><td>{{ request_obj.get_urgency_display }}</td></tr>
-    <tr><th>Status</th><td>{{ request_obj.get_status_display }}</td></tr>
-    <tr><th>Reported</th><td>{{ request_obj.created_at }}</td></tr>
-    <tr><th>Target by</th>
-      <td>
-        {{ request_obj.deadline }}
-        {% if request_obj.deadline < now and not request_obj.resolved_at %}<strong>overdue</strong>{% endif %}
-      </td>
-    </tr>
-    <tr><th>Resolved</th><td>{{ request_obj.resolved_at|default:"-" }}</td></tr>
-    <tr><th>Photo</th><td>{{ request_obj.photo_path|default:"-" }}</td></tr>
-  </table>
+      <section class="detail-block" aria-labelledby="description">
+        <h2 id="description">Description</h2>
+        <p class="mb-0">{{ request_obj.description|linebreaksbr }}</p>
+      </section>
 
-  <h2>Description</h2>
-  <p>{{ request_obj.description|linebreaks }}</p>
+      {% if request_obj.internal_triage_note %}
+        {% comment %}
+          Staff-only. This template is behind role_required(*MAINTENANCE_ROLES);
+          the student's own view is operations/my_request_detail.html, which
+          must never render this field.
+        {% endcomment %}
+        <section class="detail-block" aria-labelledby="triage-note">
+          <h2 id="triage-note">Internal Triage Note</h2>
+          <p class="mb-0 text-secondary">{{ request_obj.internal_triage_note|linebreaksbr }}</p>
+        </section>
+      {% endif %}
 
-  <h2>Update request</h2>
-  <form method="post" action="{% url 'operations:request_triage' request_obj.pk %}">
-    {% csrf_token %}
-    {{ triage_form.as_p }}
-    <button type="submit">Save changes</button>
-  </form>
+      <section class="detail-block" aria-labelledby="work-orders">
+        <div class="section-header">
+          <h2 id="work-orders">Work Orders</h2>
+          <a class="btn btn--gold-outline no-print"
+             href="{% url 'operations:work_order_create' request_obj.pk %}">
+            Raise a work order
+          </a>
+        </div>
+        {% if work_orders %}
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Order</th>
+                  <th scope="col">Assigned to</th>
+                  <th scope="col">Scheduled</th>
+                  <th scope="col">Work done</th>
+                  <th scope="col" class="is-num">Duration</th>
+                  <th scope="col" class="no-print">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for work_order in work_orders %}
+                  <tr>
+                    <td class="text-gold nowrap">#WO-{{ work_order.pk }}</td>
+                    <td>
+                      {{ work_order.technician.email|default:work_order.external_provider|default:"Unassigned" }}
+                    </td>
+                    <td class="nowrap">
+                      {% if work_order.scheduled_at %}
+                        {{ work_order.scheduled_at|date:"d M Y" }} &middot; {{ work_order.scheduled_at|date:"H:i" }}
+                      {% else %}
+                        &mdash;
+                      {% endif %}
+                    </td>
+                    <td>{% if work_order.work_done %}{{ work_order.work_done }}{% else %}&mdash;{% endif %}</td>
+                    <td class="is-num text-muted nowrap">
+                      {% if work_order.duration_minutes %}
+                        {{ work_order.duration_minutes }} min
+                      {% else %}
+                        &mdash;
+                      {% endif %}
+                    </td>
+                    <td class="no-print">
+                      <a class="is-ref"
+                         href="{% url 'operations:work_order_edit' request_obj.pk work_order.pk %}">
+                        Edit
+                      </a>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          {% include "includes/empty_state.html" with title="No work orders yet" message="Raise one to assign a technician or external provider to this request." %}
+        {% endif %}
+      </section>
+    </div>
 
-  <h2>Work orders</h2>
-  {% if work_orders %}
-    <table>
-      <thead>
-        <tr><th>#</th><th>Assigned to</th><th>Scheduled</th><th>Work done</th><th>Duration</th><th></th></tr>
-      </thead>
-      <tbody>
-        {% for work_order in work_orders %}
-          <tr>
-            <td>{{ work_order.pk }}</td>
-            <td>{{ work_order.technician.email|default:work_order.external_provider|default:"Unassigned" }}</td>
-            <td>{{ work_order.scheduled_at|default:"-" }}</td>
-            <td>{{ work_order.work_done|default:"-" }}</td>
-            <td>{% if work_order.duration_minutes %}{{ work_order.duration_minutes }} min{% else %}-{% endif %}</td>
-            <td><a href="{% url 'operations:work_order_edit' request_obj.pk work_order.pk %}">Edit</a></td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  {% else %}
-    <p>No work order has been raised for this request yet.</p>
-  {% endif %}
-
-  <p><a href="{% url 'operations:work_order_create' request_obj.pk %}">Raise a work order</a></p>
-
-  <button type="button" onclick="window.print()">Print</button>
+    <aside class="no-print">
+      <form class="card card--gold" method="post"
+            action="{% url 'operations:request_triage' request_obj.pk %}">
+        {% csrf_token %}
+        <h2 class="card__title mb-4">Update Request</h2>
+        {% if triage_form.non_field_errors %}
+          {% for error in triage_form.non_field_errors %}
+            <div class="form-error" role="alert">{{ error }}</div>
+          {% endfor %}
+        {% endif %}
+        {% include "includes/form_field.html" with field=triage_form.category %}
+        {% include "includes/form_field.html" with field=triage_form.status %}
+        {% include "includes/form_field.html" with field=triage_form.urgency %}
+        {% include "includes/form_field.html" with field=triage_form.internal_triage_note %}
+        <button class="btn btn--primary btn--full" type="submit">Save changes</button>
+      </form>
+    </aside>
+  </div>
 {% endblock %}

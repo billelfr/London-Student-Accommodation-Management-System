@@ -1,0 +1,61 @@
+/* ==========================================================================
+   Parlour (LSAMS) Operations Pages
+   Owner: Dev-4 (maintenance). Loaded per page via {% block extra_css %}.
+   ========================================================================== */
+
+/* ---- Stacked Detail Sections ----
+   Deliberately not shared with reports.css's .report-block. The two page
+   stylesheets never load together, and a shared separator would have to live
+   in Lead-owned components.css for the sake of five lines. */
+.detail-block > h2 {
+  margin-bottom: var(--space-5);
+}
+
+.detail-block + .detail-block {
+  padding-top: var(--space-6);
+  margin-top: var(--space-6);
+  border-top: 1px solid var(--gold-border-soft);
+}
+
+/* A heading with an action parked on its right. The heading keeps its own
+   bottom margin for the table below, so the row aligns on the baseline
+   rather than stretching the button to the heading's full height. */
+.section-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.section-header > h2 {
+  margin-bottom: var(--space-5);
+}
+
+/* ---- Incident Summary ----
+   Two columns of label-over-value. auto-fit rather than a fixed pair so the
+   aside's narrow breakpoint collapses it without a second media query. */
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-5) var(--space-6);
+}
+
+.summary-grid__label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.summary-grid__value {
+  display: block;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* The triage card's last control sits directly above the submit button, and
+   .form-field's stacking margin is the only gap between them. */
+.card--gold .form-field:last-of-type {
+  margin-bottom: var(--space-5);
+}
