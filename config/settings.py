@@ -22,6 +22,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    # Provides `intcomma` so money renders as 1,240.00 in the Parlour designs.
+    "django.contrib.humanize",
     "apps.accounts",
     "apps.properties",
     "apps.students",

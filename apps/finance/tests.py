@@ -1125,6 +1125,126 @@ class FinancePermissionTests(FinanceViewFixtureMixin, TestCase):
         )
 
 
+class StudentInvoiceSummaryTests(FinanceViewFixtureMixin, TestCase):
+    """Task FE-15: the summary strip, the overdue badge, and PDF access."""
+
+    def make_other_student(self):
+        other = register_student(
+            email="fe15_other@example.com",
+            password="StrongPass123!",
+            first_name="Priya",
+            last_name="Shah",
+        )
+        booking = Booking.objects.create(
+            student=other,
+            accommodation=self.room,
+            start_date=date(2028, 9, 15),
+            end_date=date(2029, 6, 15),
+        )
+        agreement = Agreement.objects.create(
+            booking=booking,
+            rent_amount=Decimal("250.00"),
+            billing_unit=BillingUnit.WEEK,
+        )
+        return other, agreement
+
+    def test_summary_counts_only_the_signed_in_students_invoices(self):
+        _, other_agreement = self.make_other_student()
+        mine_paid = self.invoice_with_line("300.00", due_date=date(2026, 11, 1))
+        mine_open = self.invoice_with_line("500.00", due_date=date(2027, 3, 1))
+        payment = self.make_payment(amount=Decimal("300.00"))
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=mine_paid, amount="300.00"
+        )
+        # A much larger invoice belonging to somebody else.
+        self.invoice_with_line("9000.00", agreement=other_agreement)
+
+        self.client.force_login(self.student.user)
+        context = self.client.get(reverse("finance:my_invoices")).context
+
+        self.assertEqual(context["outstanding"], Decimal("500.00"))
+        self.assertEqual(context["paid_to_date"], Decimal("300.00"))
+        self.assertEqual(context["next_due"].pk, mine_open.pk)
+
+    def test_next_due_is_the_earliest_unsettled_invoice(self):
+        settled = self.invoice_with_line("200.00", due_date=date(2026, 10, 1))
+        later = self.invoice_with_line("400.00", due_date=date(2027, 5, 1))
+        payment = self.make_payment(amount=Decimal("200.00"))
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=settled, amount="200.00"
+        )
+
+        self.client.force_login(self.student.user)
+        context = self.client.get(reverse("finance:my_invoices")).context
+
+        # `settled` is due first but is fully paid, so it is not "next due".
+        self.assertEqual(context["next_due"].pk, later.pk)
+
+    def test_next_due_is_none_when_nothing_is_owed(self):
+        invoice = self.invoice_with_line("150.00")
+        payment = self.make_payment(amount=Decimal("150.00"))
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=invoice, amount="150.00"
+        )
+
+        self.client.force_login(self.student.user)
+        context = self.client.get(reverse("finance:my_invoices")).context
+
+        self.assertIsNone(context["next_due"])
+        self.assertEqual(context["outstanding"], Decimal("0.00"))
+
+    def test_overdue_badge_follows_the_balance_and_due_date(self):
+        overdue = self.invoice_with_line(
+            "250.00", invoice_number="INV-OVERDUE", due_date=date(2026, 1, 1)
+        )
+        self.invoice_with_line(
+            "250.00", invoice_number="INV-FUTURE", due_date=date(2099, 1, 1)
+        )
+        self.client.force_login(self.student.user)
+        self.assertContains(
+            self.client.get(reverse("finance:my_invoices")), "Overdue"
+        )
+
+        # Settling it must withdraw the badge even though the date has passed.
+        payment = self.make_payment(amount=Decimal("250.00"))
+        PaymentAllocation.objects.create(
+            payment=payment, invoice=overdue, amount="250.00"
+        )
+        self.assertNotContains(
+            self.client.get(reverse("finance:my_invoices")), "Overdue"
+        )
+
+    def test_page_renders_no_stray_template_syntax(self):
+        """A multi-line `{# #}` is not a comment in Django and leaks onto the page."""
+        self.invoice_with_line("360.00")
+        self.client.force_login(self.student.user)
+        html = self.client.get(reverse("finance:my_invoices")).content.decode()
+        for token in ("{#", "#}", "{%", "%}"):
+            self.assertNotIn(token, html)
+
+    def test_student_can_download_their_own_invoice_pdf(self):
+        invoice = self.invoice_with_line("120.00")
+        self.client.force_login(self.student.user)
+        response = self.client.get(
+            reverse("finance:invoice_pdf", args=[invoice.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF-"))
+
+    def test_student_cannot_download_another_students_invoice_pdf(self):
+        other_student, other_agreement = self.make_other_student()
+        theirs = self.invoice_with_line("400.00", agreement=other_agreement)
+
+        self.client.force_login(self.student.user)
+        self.assertEqual(
+            self.client.get(
+                reverse("finance:invoice_pdf", args=[theirs.pk])
+            ).status_code,
+            403,
+        )
+
+
 # =========================================================================== #
 # Task P3-04 — invoice, allocation, balance and deposit workflows
 # =========================================================================== #
