@@ -54,12 +54,6 @@
   color: var(--gold-primary);
 }
 
-/* --gold-border is a dim bronze meant for resting card edges; on a control
-   the user is supposed to press it disappears against the canvas. */
-.report-filters .btn--gold-outline {
-  border-color: var(--gold-muted);
-}
-
 /* ---- Report Sections ---- */
 .report-block > h2 {
   margin-bottom: var(--space-5);

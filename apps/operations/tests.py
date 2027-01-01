@@ -1187,3 +1187,217 @@ class OperationsLifecycleAndAvailabilityTests(TestCase):
             reverse("operations:complaint_list"),
         ):
             self.assertEqual(self.client.get(url).status_code, 403)
+
+
+class MaintenanceRequestDetailPageTests(OperationsViewFixtureMixin, TestCase):
+    """Rendering and triage contract for the styled detail page (FE-18/BE-FE-05)."""
+
+    def setUp(self):
+        self.client.force_login(self.manager)
+
+    def backdate(self, maintenance_request, hours):
+        """`created_at` is auto_now_add, so the SLA clock only moves by UPDATE."""
+        MaintenanceRequest.objects.filter(pk=maintenance_request.pk).update(
+            created_at=timezone.now() - timedelta(hours=hours)
+        )
+        maintenance_request.refresh_from_db()
+        return maintenance_request
+
+    def triage_payload(self, **overrides):
+        payload = {
+            "category": self.category.pk,
+            "status": RequestStatus.TO_ASSESS,
+            "urgency": UrgencyLevel.HIGH,
+            "internal_triage_note": "",
+        }
+        payload.update(overrides)
+        return payload
+
+    def detail_url(self, maintenance_request):
+        return reverse("operations:request_detail", args=[maintenance_request.pk])
+
+    def test_every_designed_section_is_present(self):
+        maintenance_request = self.make_request()
+
+        response = self.client.get(self.detail_url(maintenance_request))
+
+        self.assertEqual(response.status_code, 200)
+        for heading in (
+            f"Request {maintenance_request.request_number}",
+            "Incident Summary",
+            "Description",
+            "Work Orders",
+            "Update Request",
+        ):
+            self.assertContains(response, heading)
+        # The SLA target is read off the category, not hard-coded in the page.
+        self.assertContains(response, "(target 48h)")
+
+    def test_overdue_badge_shows_once_an_open_request_passes_its_target(self):
+        maintenance_request = self.backdate(
+            self.make_request(status=RequestStatus.SCHEDULED), hours=72
+        )
+
+        response = self.client.get(self.detail_url(maintenance_request))
+
+        self.assertTrue(response.context["is_overdue"])
+        self.assertContains(response, "Overdue")
+
+    def test_request_inside_its_target_is_not_overdue(self):
+        maintenance_request = self.backdate(
+            self.make_request(status=RequestStatus.SCHEDULED), hours=2
+        )
+
+        response = self.client.get(self.detail_url(maintenance_request))
+
+        self.assertFalse(response.context["is_overdue"])
+        self.assertNotContains(response, "Overdue")
+
+    def test_rejected_request_past_its_target_is_not_overdue(self):
+        """Closed business, not a breached target.
+
+        A rejected request never stamps `resolved_at`, so the obvious
+        resolved_at-based check would have flagged it for ever.
+        """
+        maintenance_request = self.backdate(
+            self.make_request(status=RequestStatus.REJECTED), hours=72
+        )
+
+        response = self.client.get(self.detail_url(maintenance_request))
+
+        self.assertIsNone(maintenance_request.resolved_at)
+        self.assertFalse(response.context["is_overdue"])
+        self.assertNotContains(response, "Overdue")
+
+    def test_resolved_request_past_its_target_is_not_overdue(self):
+        maintenance_request = self.backdate(
+            self.make_request(status=RequestStatus.RESOLVED), hours=72
+        )
+
+        response = self.client.get(self.detail_url(maintenance_request))
+
+        self.assertFalse(response.context["is_overdue"])
+        self.assertNotContains(response, "Overdue")
+
+    def test_triage_saves_the_note_and_leaves_the_resident_description_alone(self):
+        maintenance_request = self.make_request(description="Tap is leaking.")
+
+        self.client.post(
+            reverse("operations:request_triage", args=[maintenance_request.pk]),
+            self.triage_payload(
+                internal_triage_note="Key safe code 4417. Resident out until Friday."
+            ),
+        )
+
+        maintenance_request.refresh_from_db()
+        self.assertEqual(
+            maintenance_request.internal_triage_note,
+            "Key safe code 4417. Resident out until Friday.",
+        )
+        self.assertEqual(maintenance_request.description, "Tap is leaking.")
+
+    def test_triage_cannot_overwrite_the_resident_description(self):
+        """`description` was dropped from the form, so a posted value is ignored."""
+        maintenance_request = self.make_request(description="Tap is leaking.")
+
+        self.client.post(
+            reverse("operations:request_triage", args=[maintenance_request.pk]),
+            self.triage_payload(description="Something the resident never wrote."),
+        )
+
+        maintenance_request.refresh_from_db()
+        self.assertEqual(maintenance_request.description, "Tap is leaking.")
+
+    def test_recategorising_moves_the_sla_target(self):
+        """Category stays editable because the deadline is derived from it."""
+        maintenance_request = self.make_request()
+        flooding = IncidentCategory.objects.create(name="Flooding", target_hours=4)
+
+        self.client.post(
+            reverse("operations:request_triage", args=[maintenance_request.pk]),
+            self.triage_payload(category=flooding.pk),
+        )
+
+        response = self.client.get(self.detail_url(maintenance_request))
+        self.assertContains(response, "(target 4h)")
+
+    def test_saved_note_is_rendered_back_on_the_page(self):
+        maintenance_request = self.make_request(
+            internal_triage_note="Contractor booked for Tuesday."
+        )
+
+        response = self.client.get(self.detail_url(maintenance_request))
+
+        self.assertContains(response, "Internal Triage Note")
+        self.assertContains(response, "Contractor booked for Tuesday.")
+
+    def test_note_is_never_exposed_on_the_student_facing_page(self):
+        maintenance_request = self.make_request(
+            internal_triage_note="Key safe code 4417."
+        )
+        self.client.force_login(self.student.user)
+
+        response = self.client.get(
+            reverse("operations:my_request_detail", args=[maintenance_request.pk])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Key safe code 4417.")
+
+    def test_work_orders_are_listed_with_an_edit_link(self):
+        maintenance_request = self.make_request()
+        work_order = WorkOrder.objects.create(
+            request=maintenance_request,
+            technician=self.technician,
+            work_done="Boiler pressure valve inspection",
+            duration_minutes=45,
+        )
+
+        response = self.client.get(self.detail_url(maintenance_request))
+
+        self.assertContains(response, f"#WO-{work_order.pk}")
+        self.assertContains(response, "Boiler pressure valve inspection")
+        self.assertContains(response, "45 min")
+        self.assertContains(
+            response,
+            reverse(
+                "operations:work_order_edit",
+                args=[maintenance_request.pk, work_order.pk],
+            ),
+        )
+
+    def test_request_without_work_orders_shows_an_empty_state(self):
+        maintenance_request = self.make_request()
+
+        response = self.client.get(self.detail_url(maintenance_request))
+
+        self.assertContains(response, "No work orders yet")
+        self.assertContains(
+            response,
+            reverse("operations:work_order_create", args=[maintenance_request.pk]),
+        )
+
+    def test_rejected_transition_redisplays_the_page_with_its_badges(self):
+        """The invalid-post re-render goes through the same context builder."""
+        maintenance_request = self.make_request(status=RequestStatus.NEW)
+
+        response = self.client.post(
+            reverse("operations:request_triage", args=[maintenance_request.pk]),
+            self.triage_payload(status=RequestStatus.CLOSED),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Cannot transition maintenance request")
+        self.assertIn("is_overdue", response.context)
+        self.assertContains(response, "Incident Summary")
+
+    def test_page_renders_no_stray_template_syntax(self):
+        """A multi-line `{# #}` is not a comment in Django and leaks onto the page."""
+        maintenance_request = self.make_request(
+            internal_triage_note="Contractor booked."
+        )
+
+        html = self.client.get(self.detail_url(maintenance_request)).content.decode()
+
+        for token in ("{#", "#}", "{%", "%}"):
+            self.assertNotIn(token, html)

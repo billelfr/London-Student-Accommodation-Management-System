@@ -62,6 +62,10 @@ class MaintenanceRequest(models.Model):
     status = models.CharField(
         max_length=20, choices=RequestStatus.choices, default=RequestStatus.NEW
     )
+    # Staff working notes: contractor access details, resident call-backs. Kept
+    # apart from `description`, which is the resident's own account of the fault
+    # and has to survive triage unedited. Never rendered on a student-facing page.
+    internal_triage_note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
     student_confirmed = models.BooleanField(null=True, blank=True)

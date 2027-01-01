@@ -111,9 +111,12 @@
   color: var(--text-primary);
 }
 
+/* --gold-border (#6f5d2b) is a resting card edge; on a control the user is
+   meant to press it all but vanishes against --bg-canvas. --gold-muted keeps
+   the outline quieter than a filled primary while staying legible. */
 .btn--gold-outline {
   background: transparent;
-  border-color: var(--gold-border);
+  border-color: var(--gold-muted);
   color: var(--gold-primary);
 }
 

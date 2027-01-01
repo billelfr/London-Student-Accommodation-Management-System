@@ -342,6 +342,28 @@ def _technician_choices():
     )
 
 
+def _request_detail_context(maintenance_request, triage_form):
+    """Shared by the detail page and the re-render of a rejected triage post.
+
+    `is_overdue` uses OPEN_STATUSES rather than `resolved_at`, so the badge
+    agrees with the overdue count on the operations report: a rejected request
+    is closed business, not a breached target, and it never stamps `resolved_at`.
+    """
+    now = timezone.now()
+    return {
+        "request_obj": maintenance_request,
+        "work_orders": maintenance_request.work_orders.select_related(
+            "technician"
+        ).order_by("id"),
+        "triage_form": triage_form,
+        "now": now,
+        "is_overdue": (
+            maintenance_request.status in OPEN_STATUSES
+            and maintenance_request.deadline < now
+        ),
+    }
+
+
 @login_required
 @role_required(*MAINTENANCE_ROLES)
 def request_detail(request, pk):
@@ -358,14 +380,9 @@ def request_detail(request, pk):
     return render(
         request,
         "operations/request_detail.html",
-        {
-            "request_obj": maintenance_request,
-            "work_orders": maintenance_request.work_orders.select_related(
-                "technician"
-            ).order_by("id"),
-            "triage_form": MaintenanceTriageForm(instance=maintenance_request),
-            "now": timezone.now(),
-        },
+        _request_detail_context(
+            maintenance_request, MaintenanceTriageForm(instance=maintenance_request)
+        ),
     )
 
 
@@ -394,7 +411,7 @@ def request_triage(request, pk):
                     category=form.cleaned_data["category"],
                     urgency=form.cleaned_data["urgency"],
                     status=form.cleaned_data["status"],
-                    description=form.cleaned_data["description"],
+                    internal_triage_note=form.cleaned_data["internal_triage_note"],
                     actor=request.user,
                 )
             except ValidationError as exc:
@@ -407,14 +424,7 @@ def request_triage(request, pk):
         return render(
             request,
             "operations/request_detail.html",
-            {
-                "request_obj": maintenance_request,
-                "work_orders": maintenance_request.work_orders.select_related(
-                    "technician"
-                ).order_by("id"),
-                "triage_form": form,
-                "now": timezone.now(),
-            },
+            _request_detail_context(maintenance_request, form),
         )
     return redirect("operations:request_detail", pk=maintenance_request.pk)
 
