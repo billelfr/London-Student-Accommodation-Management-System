@@ -1,0 +1,537 @@
+/* ==========================================================================
+   Parlour (LSAMS) Public Landing Page Styles
+   Reference: landing page.png (pixel-matched 1440px desktop + responsive)
+   ========================================================================== */
+
+body {
+  background:
+    radial-gradient(ellipse 68% 520px at 78% 12%, rgba(229, 190, 77, 0.09), transparent 72%),
+    radial-gradient(ellipse 55% 420px at 18% 8%, rgba(229, 190, 77, 0.05), transparent 70%),
+    radial-gradient(ellipse 60% 560px at 22% 38%, rgba(30, 52, 89, 0.24), transparent 75%),
+    var(--bg-canvas);
+}
+
+/* ---- Navbar Glass & Pill Buttons (landing-scoped match) ---- */
+.public-header {
+  padding: var(--space-4) var(--space-6) var(--space-2);
+}
+
+.public-nav {
+  background: rgba(15, 22, 36, 0.78);
+  border: 1px solid rgba(229, 190, 77, 0.20);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  padding: 0.45rem 0.55rem 0.45rem 1.25rem;
+}
+
+.public-nav .btn {
+  border-radius: var(--radius-pill);
+  padding: 0.55rem 1.15rem;
+  font-size: var(--text-xs);
+}
+
+.public-nav .btn--ghost {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(229, 190, 77, 0.22);
+  color: var(--text-primary);
+}
+
+.public-nav .btn--ghost:hover {
+  border-color: var(--gold-border);
+  background: rgba(229, 190, 77, 0.08);
+}
+
+.public-main {
+  padding-top: var(--space-4);
+  padding-bottom: var(--space-12);
+}
+
+/* ---- Shared Section Rhythm ---- */
+.landing-section {
+  padding: clamp(3rem, 5vw, 4.5rem) 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.landing-section--hero {
+  border-top: none;
+  padding-top: clamp(2.5rem, 4.5vw, 3.75rem);
+  padding-bottom: clamp(3.5rem, 5.5vw, 5rem);
+}
+
+/* ---- 1. Hero Split ---- */
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
+  gap: clamp(var(--space-8), 5vw, var(--space-16));
+  align-items: center;
+}
+
+.hero-title {
+  font-family: var(--font-display);
+  font-size: clamp(2.6rem, 5vw, 4.25rem);
+  font-weight: 500;
+  line-height: 1.07;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin-bottom: var(--space-6);
+}
+
+.hero-subtitle {
+  max-width: 500px;
+  font-size: 1.02rem;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  margin-bottom: var(--space-8);
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.hero-actions .btn--primary {
+  padding: 0.72rem 1.85rem;
+}
+
+.hero-actions .btn--secondary {
+  padding: 0.72rem 1.65rem;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.hero-crest-wrap {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.hero-crest {
+  position: relative;
+  width: min(380px, 100%);
+  border-radius: var(--radius-arch);
+  border: 1px solid rgba(229, 190, 77, 0.55);
+  background: #0d1524;
+  box-shadow:
+    0 0 60px rgba(229, 190, 77, 0.12),
+    0 20px 50px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  padding: 0;
+}
+
+.hero-crest img {
+  width: 100%;
+  height: auto;
+  display: block;
+  transform: scale(1.01);
+}
+
+/* ---- 2. Who We Are ---- */
+.about-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: clamp(var(--space-8), 5vw, 5.25rem);
+  align-items: center;
+}
+
+.about-media {
+  position: relative;
+  margin: 0;
+  border-radius: var(--radius-arch);
+  overflow: hidden;
+  border: 1px solid rgba(229, 190, 77, 0.24);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.about-media img {
+  width: 100%;
+  aspect-ratio: 4 / 4.15;
+  object-fit: cover;
+  display: block;
+}
+
+/* Floating inset dark caption card matching landing page.png */
+.about-media__caption {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  background: rgba(11, 17, 30, 0.88);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+  font-size: var(--text-sm);
+}
+
+.about-media__caption-title {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.about-media__caption-tag {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold-primary);
+  white-space: nowrap;
+}
+
+.about-heading {
+  font-size: clamp(2rem, 3.3vw, 2.75rem);
+  line-height: 1.15;
+  margin-bottom: var(--space-5);
+}
+
+.about-copy {
+  color: var(--text-secondary);
+  font-size: 0.96rem;
+  line-height: 1.68;
+  margin-bottom: var(--space-4);
+}
+
+.about-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-6);
+  margin-top: var(--space-8);
+  padding-top: var(--space-6);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.about-stat__label {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  margin-bottom: var(--space-2);
+}
+
+.about-stat__value {
+  display: block;
+  font-family: var(--font-display);
+  font-size: clamp(2.1rem, 3vw, 2.75rem);
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-primary);
+  margin-bottom: var(--space-2);
+}
+
+.about-stat__detail {
+  display: block;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* ---- Section Header Row ---- */
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-8);
+}
+
+.section-head__title {
+  margin: 0;
+  font-size: clamp(1.85rem, 2.8vw, 2.35rem);
+}
+
+.section-head__note {
+  font-size: var(--text-xs);
+  color: var(--gold-muted);
+  letter-spacing: 0.02em;
+}
+
+/* ---- 3. Four Arched Capability Cards (Tall Arch + Floating Overlay Card) ---- */
+.portal-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-5);
+}
+
+.portal-card {
+  position: relative;
+  aspect-ratio: 3 / 3.45;
+  border-radius: var(--radius-arch);
+  overflow: hidden;
+  border: 1px solid rgba(229, 190, 77, 0.50);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  transition: transform var(--transition-base), border-color var(--transition-base), box-shadow var(--transition-base);
+}
+
+.portal-card:hover {
+  transform: translateY(-4px);
+  border-color: var(--gold-primary);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.40), 0 0 24px rgba(229, 190, 77, 0.14);
+}
+
+.portal-card__media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+}
+
+.portal-card__body {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  padding: var(--space-4) var(--space-4) var(--space-5);
+  background: linear-gradient(180deg, rgba(16, 22, 34, 0.86), rgba(9, 14, 24, 0.96));
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+}
+
+.portal-card__title {
+  margin: 0 0 0.35rem;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.portal-card__subtitle {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--gold-muted);
+}
+
+/* ---- 4. How It Works ---- */
+.steps-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-8);
+}
+
+.step-item__number {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  font-weight: 600;
+  color: var(--gold-primary);
+  margin-bottom: var(--space-3);
+}
+
+.step-item__title {
+  margin: 0 0 var(--space-3);
+  font-family: var(--font-display);
+  font-size: 1.38rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.step-item__copy {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+/* ---- 5. Q&A Accordion ---- */
+.qa-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+  gap: clamp(var(--space-8), 5vw, var(--space-16));
+  align-items: start;
+}
+
+.qa-intro__title {
+  font-size: clamp(1.95rem, 2.8vw, 2.45rem);
+  margin-bottom: var(--space-4);
+}
+
+.qa-intro__copy {
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  color: var(--text-secondary);
+  max-width: 280px;
+}
+
+.accordion {
+  border-top: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.accordion__item {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.accordion__trigger {
+  width: 100%;
+  padding: 1.35rem 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 500;
+  line-height: 1.3;
+  transition: color var(--transition-fast);
+}
+
+.accordion__trigger:hover {
+  color: var(--gold-primary);
+}
+
+.accordion__icon {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(229, 190, 77, 0.25);
+  color: var(--gold-primary);
+  font-family: var(--font-sans);
+  font-size: 1.1rem;
+  font-weight: 400;
+  line-height: 1;
+  transition: transform var(--transition-fast), border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.accordion__trigger[aria-expanded="true"] .accordion__icon {
+  transform: rotate(45deg);
+  border-color: var(--gold-primary);
+  background: var(--gold-tint);
+}
+
+.accordion__panel {
+  padding-bottom: var(--space-5);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  max-width: 68ch;
+}
+
+.accordion__panel p {
+  margin: 0;
+}
+
+/* ---- Two-Row Footer Match ---- */
+.public-footer {
+  border-top: 1px solid rgba(229, 190, 77, 0.16);
+  background: rgba(8, 13, 23, 0.65);
+  padding: var(--space-8) var(--space-6);
+}
+
+.landing-footer__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.landing-footer__mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 3px;
+  border: 1px solid rgba(229, 190, 77, 0.45);
+  object-fit: cover;
+}
+
+.landing-footer__copyright {
+  width: 100%;
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+/* ---- Responsive ---- */
+@media (max-width: 1023px) {
+  .hero-grid,
+  .about-grid,
+  .qa-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hero-crest-wrap {
+    justify-content: flex-start;
+  }
+
+  .hero-crest {
+    width: min(320px, 100%);
+  }
+
+  .portal-cards,
+  .steps-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .public-header {
+    padding: var(--space-3) var(--space-3) var(--space-2);
+  }
+
+  .public-nav {
+    padding: 0.35rem 0.45rem 0.35rem 0.75rem;
+    gap: var(--space-2);
+  }
+
+  .public-nav .brand {
+    font-size: 1rem;
+    letter-spacing: 0.08em;
+    gap: var(--space-2);
+  }
+
+  .public-nav .brand__mark {
+    width: 26px;
+    height: 26px;
+  }
+
+  .public-nav .btn {
+    padding: 0.42rem 0.75rem;
+    font-size: 0.72rem;
+  }
+
+  .public-main {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+  }
+
+  .portal-cards,
+  .steps-grid,
+  .about-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .portal-card {
+    aspect-ratio: 4 / 3.8;
+  }
+
+  .hero-actions .btn {
+    width: 100%;
+  }
+
+  .about-media__caption {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+  }
+}
