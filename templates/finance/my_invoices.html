@@ -1,43 +1,100 @@
 {% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}My Invoices — Parlour{% endblock %}
 
 {% block content %}
-  <h1>My invoices</h1>
+  {% comment %}
+    Inline header rather than includes/page_header.html: that partial escapes
+    `meta` and has no slot for an action link, and includes/* is Lead-owned
+    during Phase 2. Uses the same .page-header classes.
+  {% endcomment %}
+  <header class="page-header">
+    <div class="page-header__left">
+      <div class="page-header__title-row">
+        <h1 class="page-header__title">My Invoices</h1>
+      </div>
+    </div>
+    <div class="page-header__actions no-print">
+      <a class="link-action" href="{% url 'finance:my_payments' %}">
+        See my payments <span aria-hidden="true">&rarr;</span>
+      </a>
+    </div>
+  </header>
 
-  <p>Total outstanding: <strong>{{ outstanding }}</strong></p>
+  <section class="kpi-strip" aria-label="Account summary">
+    <div class="kpi-tile kpi-tile--gold">
+      <span class="kpi-tile__label">Total outstanding</span>
+      <span class="kpi-tile__value">&pound;{{ outstanding|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="kpi-tile">
+      <span class="kpi-tile__label">Next due</span>
+      <span class="kpi-tile__value">
+        {% if next_due %}
+          {{ next_due.due_date|date:"d M Y" }}
+          <span class="text-sm text-muted">(&pound;{{ next_due.balance|floatformat:2|intcomma }})</span>
+        {% else %}
+          &mdash;
+        {% endif %}
+      </span>
+    </div>
+    <div class="kpi-tile">
+      <span class="kpi-tile__label">Paid to date</span>
+      <span class="kpi-tile__value">&pound;{{ paid_to_date|floatformat:2|intcomma }}</span>
+    </div>
+  </section>
 
   {% if invoices %}
-    <table>
-      <thead>
-        <tr>
-          <th>Invoice</th>
-          <th>Accommodation</th>
-          <th>Period</th>
-          <th>Due</th>
-          <th>Total</th>
-          <th>Paid</th>
-          <th>Balance</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for invoice in invoices %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
           <tr>
-            <td>{{ invoice.invoice_number }}</td>
-            <td>{{ invoice.agreement.booking.accommodation.code }}</td>
-            <td>{{ invoice.period_start }} to {{ invoice.period_end }}</td>
-            <td>
-              {{ invoice.due_date }}
-              {% if invoice.balance > 0 and invoice.due_date < today %}<strong>(overdue)</strong>{% endif %}
-            </td>
-            <td>{{ invoice.total_amount }}</td>
-            <td>{{ invoice.allocated_amount }}</td>
-            <td>{{ invoice.balance }}</td>
+            <th scope="col">Invoice</th>
+            <th scope="col">Accommodation</th>
+            <th scope="col">Period</th>
+            <th scope="col">Due</th>
+            <th scope="col" class="is-num">Total</th>
+            <th scope="col" class="is-num">Paid</th>
+            <th scope="col" class="is-num">Balance</th>
+            <th scope="col" class="is-num no-print">PDF</th>
           </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {% for invoice in invoices %}
+            <tr>
+              <td{% if invoice.balance > 0 %} class="text-gold"{% endif %}>
+                {{ invoice.invoice_number|default:"—" }}
+              </td>
+              <td>{{ invoice.agreement.booking.accommodation.code }}</td>
+              <td{% if invoice.balance <= 0 %} class="text-muted"{% endif %}>
+                {% if invoice.period_start|date:"Y" == invoice.period_end|date:"Y" %}
+                  {{ invoice.period_start|date:"d M" }} &ndash; {{ invoice.period_end|date:"d M Y" }}
+                {% else %}
+                  {{ invoice.period_start|date:"d M Y" }} &ndash; {{ invoice.period_end|date:"d M Y" }}
+                {% endif %}
+              </td>
+              <td{% if invoice.balance <= 0 %} class="text-muted"{% endif %}>
+                {{ invoice.due_date|date:"d M Y" }}
+                {% if invoice.balance > 0 and invoice.due_date < today %}
+                  <span class="badge badge--danger">Overdue</span>
+                {% endif %}
+              </td>
+              <td class="is-num">&pound;{{ invoice.total_amount|floatformat:2|intcomma }}</td>
+              <td class="is-num{% if invoice.allocated_amount <= 0 %} text-muted{% endif %}">
+                &pound;{{ invoice.allocated_amount|floatformat:2|intcomma }}
+              </td>
+              <td class="is-num {% if invoice.balance > 0 %}text-danger{% else %}text-muted{% endif %}">
+                &pound;{{ invoice.balance|floatformat:2|intcomma }}
+              </td>
+              <td class="is-num no-print">
+                <a class="text-gold" href="{% url 'finance:invoice_pdf' invoice.pk %}">Download PDF</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
   {% else %}
-    <p>You have no invoices yet.</p>
+    {% include "includes/empty_state.html" with title="No invoices yet" message="Invoices appear here once your accommodation agreement is active." %}
   {% endif %}
-
-  <p><a href="{% url 'finance:my_payments' %}">See my payments</a></p>
 {% endblock %}

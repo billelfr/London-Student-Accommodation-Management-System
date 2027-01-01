@@ -57,17 +57,26 @@ def invoices_with_totals():
 
 
 def _amount_bars(items, total):
-    """Build bar-chart rows for monetary totals."""
+    """Build bar-chart rows for monetary totals.
+
+    ``tone`` names a palette role rather than a colour so the template decides
+    how a bar is painted. Percentages are clamped to 0-100: an over-allocated
+    invoice pushes ``collected`` above ``billed``, and an unclamped share would
+    render a bar wider than its own track.
+    """
     total_val = Decimal(total or 0)
-    return [
-        {
-            "label": label,
-            "amount": amount,
-            "percent": round(100 * float(amount / total_val)) if total_val > 0 else 0,
-            "color": color,
-        }
-        for label, amount, color in items
-    ]
+    rows = []
+    for label, amount, tone in items:
+        percent = round(100 * float(amount / total_val), 1) if total_val > 0 else 0.0
+        rows.append(
+            {
+                "label": label,
+                "amount": amount,
+                "percent": min(max(percent, 0.0), 100.0),
+                "tone": tone,
+            }
+        )
+    return rows
 
 
 def finance_report(*, as_of=None, residence_id=None, date_from=None, date_to=None):
@@ -114,9 +123,9 @@ def finance_report(*, as_of=None, residence_id=None, date_from=None, date_to=Non
     upcoming_balance = invoice_totals["outstanding"] - overdue_totals["overdue_balance"]
     billing_bars = _amount_bars(
         [
-            ("Collected", collected_on_invoices, "#3b7"),
-            ("Overdue balance", overdue_totals["overdue_balance"], "#c44"),
-            ("Not yet due", upcoming_balance, "#37b"),
+            ("Collected", collected_on_invoices, "gold"),
+            ("Current unpaid", upcoming_balance, "neutral"),
+            ("Overdue", overdue_totals["overdue_balance"], "danger"),
         ],
         invoice_totals["billed"],
     )
@@ -185,8 +194,12 @@ def finance_report(*, as_of=None, residence_id=None, date_from=None, date_to=Non
         payments_received["cancelled_count"] = cancelled_payments.count()
         payment_bars = _amount_bars(
             [
-                ("Allocated", payments_received["allocated"], "#3b7"),
-                ("Unapplied", max(payments_received["unapplied"], Decimal("0.00")), "#b73"),
+                ("Allocated", payments_received["allocated"], "gold"),
+                (
+                    "Unapplied cash",
+                    max(payments_received["unapplied"], Decimal("0.00")),
+                    "neutral",
+                ),
             ],
             payments_received["received"],
         )
