@@ -198,7 +198,9 @@ def invoice_detail(request, pk):
     invoice = get_object_or_404(
         invoices_with_totals().select_related(
             "agreement__booking__student__user",
-            "agreement__booking__accommodation",
+            # The record card names the residence, so pull the whole chain
+            # rather than letting the template walk it one query at a time.
+            "agreement__booking__accommodation__floor__building__residence",
         ),
         pk=pk,
     )
@@ -768,16 +770,25 @@ def my_invoices(request):
         .select_related("agreement__booking__accommodation")
         .order_by("due_date")
     )
-    outstanding = invoices.aggregate(
-        total=Coalesce(Sum("balance"), ZERO, output_field=MONEY)
-    )["total"]
+    today = timezone.localdate()
+    totals = invoices.aggregate(
+        outstanding=Coalesce(Sum("balance"), ZERO, output_field=MONEY),
+        paid_to_date=Coalesce(Sum("allocated_amount"), ZERO, output_field=MONEY),
+    )
+    # The soonest invoice the student still owes something on. Ordering is
+    # already by due_date, so the first unsettled row is the next one due.
+    next_due = next(
+        (invoice for invoice in invoices if invoice.balance > 0), None
+    )
     return render(
         request,
         "finance/my_invoices.html",
         {
             "invoices": invoices,
-            "outstanding": outstanding,
-            "today": timezone.localdate(),
+            "outstanding": totals["outstanding"],
+            "paid_to_date": totals["paid_to_date"],
+            "next_due": next_due,
+            "today": today,
         },
     )
 

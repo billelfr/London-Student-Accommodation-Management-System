@@ -130,6 +130,7 @@ a:hover {
 .text-sm { font-size: var(--text-sm); }
 .text-xs { font-size: var(--text-xs); }
 .text-right { text-align: right; }
+.nowrap { white-space: nowrap; }
 .font-display { font-family: var(--font-display); }
 .mt-0 { margin-top: 0; }
 .mt-2 { margin-top: var(--space-2); }

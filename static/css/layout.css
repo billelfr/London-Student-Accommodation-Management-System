@@ -401,6 +401,10 @@
   flex: 1 1 auto;
   width: 100%;
   max-width: 1220px;
+  /* Centre the capped column: without auto side margins the content is
+     left-aligned in the flex row and every pixel above 1220px piles up as a
+     single wide gutter on the right. */
+  margin-inline: auto;
   padding: var(--space-8) clamp(var(--space-4), 3vw, var(--space-10)) var(--space-12);
 }
 
