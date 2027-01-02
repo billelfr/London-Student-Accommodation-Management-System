@@ -605,10 +605,16 @@ def complaint_detail(request, pk):
 def message_list(request):
     inbox = Message.objects.filter(recipient=request.user).select_related("sender").order_by("-sent_at")
     unread_count = inbox.filter(read_at__isnull=True).count()
+    selected_message = inbox.first()
     return render(
         request,
         "operations/message_list.html",
-        {"inbox": inbox, "unread_count": unread_count},
+        {
+            "inbox": inbox,
+            "unread_count": unread_count,
+            "message_obj": selected_message,
+            "is_detail_view": False,
+        },
     )
 
 
@@ -620,7 +626,18 @@ def message_detail(request, pk):
     if msg.read_at is None:
         msg.read_at = timezone.now()
         msg.save(update_fields=["read_at"])
-    return render(request, "operations/message_detail.html", {"message_obj": msg})
+    inbox = Message.objects.filter(recipient=request.user).select_related("sender").order_by("-sent_at")
+    unread_count = inbox.filter(read_at__isnull=True).count()
+    return render(
+        request,
+        "operations/message_detail.html",
+        {
+            "message_obj": msg,
+            "inbox": inbox,
+            "unread_count": unread_count,
+            "is_detail_view": True,
+        },
+    )
 
 
 @login_required

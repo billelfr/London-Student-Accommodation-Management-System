@@ -1,0 +1,84 @@
+<header class="messages-header">
+  <h1 class="messages-header__title">Messages</h1>
+  <span class="messages-header__unread">{{ unread_count }} unread</span>
+</header>
+
+{% if inbox %}
+  <div class="inbox-split {% if is_detail_view %}inbox-split--detail-view{% else %}inbox-split--list-view{% endif %}">
+    {# Left Inbox List #}
+    <section class="inbox-list-col" aria-label="Message inbox">
+      <ul class="inbox-list">
+        {% for msg in inbox %}
+          <li class="inbox-row {% if message_obj and msg.pk == message_obj.pk %}is-active{% endif %}">
+            <a class="inbox-row__link" href="{% url 'operations:message_detail' msg.pk %}">
+              {% if not msg.read_at %}
+                <span class="inbox-row__dot" aria-label="Unread"></span>
+              {% endif %}
+              <span class="{% if msg.read_at %}inbox-row__subject--read{% else %}inbox-row__subject{% endif %}">
+                {{ msg.subject|default:"(No subject)" }}
+              </span>
+            </a>
+
+            <div class="inbox-row__bottom">
+              <span class="inbox-row__meta">
+                {% if msg.sender %}{{ msg.sender.email }}{% else %}System{% endif %} &middot; {{ msg.sent_at|date:"j M Y · H:i" }}
+              </span>
+              {% if not msg.read_at %}
+                <form class="inline-form" method="post" action="{% url 'operations:message_mark_read' msg.pk %}">
+                  {% csrf_token %}
+                  <button class="inbox-mark-read" type="submit">Mark read</button>
+                </form>
+              {% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    {# Right Reading Pane #}
+    <article class="card card--gold reader-card" aria-label="Selected message">
+      <a class="reader-back" href="{% url 'operations:message_list' %}">
+        <span aria-hidden="true">&larr;</span>
+        <span>Back to inbox</span>
+      </a>
+
+      {% if message_obj %}
+        <h2 class="reader-card__subject">{{ message_obj.subject|default:"(No subject)" }}</h2>
+
+        <dl class="reader-meta">
+          <div>
+            <dt class="reader-meta__label">From</dt>
+            <dd class="reader-meta__value" style="margin:0;">
+              {% if message_obj.sender %}{{ message_obj.sender.email }}{% else %}System{% endif %}
+            </dd>
+          </div>
+          <div>
+            <dt class="reader-meta__label">Sent</dt>
+            <dd class="reader-meta__value" style="margin:0;">{{ message_obj.sent_at|date:"j M Y · H:i" }}</dd>
+          </div>
+          <div>
+            <dt class="reader-meta__label">Read</dt>
+            <dd class="reader-meta__value {% if not message_obj.read_at %}reader-meta__value--gold{% endif %}" style="margin:0;">
+              {% if message_obj.read_at %}{{ message_obj.read_at|date:"j M Y · H:i" }}{% else %}Unread{% endif %}
+            </dd>
+          </div>
+        </dl>
+
+        <div class="reader-body">{{ message_obj.body|linebreaks }}</div>
+
+        {% if not message_obj.read_at %}
+          <div class="reader-actions">
+            <form class="inline-form" method="post" action="{% url 'operations:message_mark_read' message_obj.pk %}">
+              {% csrf_token %}
+              <button class="btn btn--gold-outline btn--sm" type="submit">Mark read</button>
+            </form>
+          </div>
+        {% endif %}
+      {% else %}
+        <p class="text-muted mb-0">Select a message from your inbox to read it.</p>
+      {% endif %}
+    </article>
+  </div>
+{% else %}
+  {% include "includes/empty_state.html" with title="No messages yet" message="Notifications from your residence team, admissions office, and finance desk will appear here." %}
+{% endif %}
