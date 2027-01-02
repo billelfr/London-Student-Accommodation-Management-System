@@ -1,0 +1,84 @@
+<section class="dash-bottom" aria-label="Quick access and recent messages">
+  {# Quick Access (Favourites) #}
+  <div class="dash-bottom__col">
+    <div class="dash-bottom__head">
+      <h2 class="dash-bottom__title">Quick Access (Favourites)</h2>
+    </div>
+
+    {% if favourites %}
+      <ul class="fav-list">
+        {% for fav in favourites %}
+          <li class="fav-item">
+            <a class="fav-item__link" href="{% url fav.url_name %}">{{ fav.label }}</a>
+            <div class="fav-item__actions">
+              <form class="inline-form" method="post" action="{% url 'operations:favourite_move' fav.feature_key %}">
+                {% csrf_token %}
+                <input type="hidden" name="direction" value="up">
+                <button class="fav-btn" type="submit" aria-label="Move {{ fav.label }} up">&uarr;</button>
+              </form>
+              <form class="inline-form" method="post" action="{% url 'operations:favourite_move' fav.feature_key %}">
+                {% csrf_token %}
+                <input type="hidden" name="direction" value="down">
+                <button class="fav-btn" type="submit" aria-label="Move {{ fav.label }} down">&darr;</button>
+              </form>
+              <form class="inline-form" method="post" action="{% url 'operations:favourite_remove' fav.feature_key %}">
+                {% csrf_token %}
+                <button class="fav-btn" type="submit">Remove</button>
+              </form>
+            </div>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-sm text-muted mb-4">No shortcuts pinned yet.</p>
+    {% endif %}
+
+    {% if available_to_add %}
+      <form class="fav-add-form" method="post" action="{% url 'operations:favourite_add' %}">
+        {% csrf_token %}
+        <label class="sr-only" for="feature_key">Add shortcut</label>
+        <select class="form-control" name="feature_key" id="feature_key">
+          {% for opt in available_to_add %}
+            <option value="{{ opt.feature_key }}">{{ opt.label }}</option>
+          {% endfor %}
+        </select>
+        <button class="btn btn--gold-outline" type="submit">Pin</button>
+      </form>
+    {% endif %}
+  </div>
+
+  {# Recent Messages #}
+  <div class="dash-bottom__col dash-bottom__col--messages">
+    <div class="dash-bottom__head">
+      <h2 class="dash-bottom__title">Recent Messages</h2>
+      <span class="page-header__meta">{{ unread_messages_count }} unread</span>
+    </div>
+
+    {% if recent_messages %}
+      <ul class="msg-feed">
+        {% for msg in recent_messages %}
+          <li class="msg-feed__item">
+            <a href="{% url 'operations:message_detail' msg.pk %}">
+              <div class="msg-feed__top">
+                <span class="{% if msg.read_at %}msg-feed__subject--read{% else %}msg-feed__subject{% endif %}">
+                  {{ msg.subject|default:"(No subject)" }}
+                </span>
+                <span class="msg-feed__time">{{ msg.sent_at|date:"j M Y, H:i" }}</span>
+              </div>
+              <span class="msg-feed__meta">
+                {% if msg.sender %}{{ msg.sender.email }}{% else %}System{% endif %} &middot;
+                {% if msg.read_at %}Read{% else %}Unread{% endif %}
+              </span>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-sm text-muted mb-4">No messages yet.</p>
+    {% endif %}
+
+    <div class="text-right">
+      <a class="dash-view-all" href="{% url 'operations:message_list' %}">View all messages</a>
+    </div>
+  </div>
+</section>

@@ -336,6 +336,7 @@ def build_dashboard_context(user):
 
     dashboard = {
         "dashboard_role": role_name,
+        "dashboard_date": today,
         "favourites": favourites,
         "available_to_add": available_to_add,
         "recent_messages": recent_messages,

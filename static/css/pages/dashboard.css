@@ -1,0 +1,551 @@
+/* ==========================================================================
+   Parlour (LSAMS) Student & Staff Home Dashboards
+   References:
+     - Parlour — Student Home Dashboard.png
+     - Parlour — Staff Operations Dashboard.png
+   ========================================================================== */
+
+.dash-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-5);
+  margin-bottom: var(--space-6);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dash-header__title {
+  margin: 0;
+  font-size: clamp(1.9rem, 3vw, 2.45rem);
+}
+
+.dash-header__date {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--gold-muted);
+}
+
+/* ---- Shared Top Grids ---- */
+.dash-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
+  gap: var(--space-6);
+  margin-bottom: var(--space-8);
+}
+
+.dash-grid-2--even {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* ---- Student Accommodation Summary Card ---- */
+.student-summary {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.student-summary__body {
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: center;
+}
+
+.student-summary__photo {
+  width: 100%;
+  aspect-ratio: 165 / 190;
+  border-radius: var(--radius-arch);
+  object-fit: cover;
+  border: 1px solid var(--gold-border-soft);
+  box-shadow: var(--shadow-card);
+}
+
+.student-summary__title {
+  margin: 0 0 var(--space-2);
+  font-family: var(--font-display);
+  font-size: clamp(1.4rem, 2.2vw, 1.85rem);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.student-summary__period {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.student-summary__status-line {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--gold-muted);
+}
+
+.student-summary__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold-primary);
+}
+
+.student-summary__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+}
+
+.student-summary__link {
+  color: var(--gold-primary);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  font-weight: 500;
+}
+
+/* ---- Student Balance / Invoices Card ---- */
+.dash-stat-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dash-stat-row:first-child {
+  padding-top: 0;
+}
+
+.dash-stat-row__label {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.dash-stat-row__value {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-stat-row__value--hero {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 500;
+  color: var(--gold-primary);
+  line-height: 1;
+}
+
+.dash-stat-row__value--gold {
+  color: var(--gold-primary);
+}
+
+.dash-stat-row__value--danger {
+  color: var(--status-danger-text);
+}
+
+.upcoming-invoices {
+  margin-top: var(--space-4);
+}
+
+.upcoming-invoices__heading {
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 var(--space-2);
+}
+
+.upcoming-invoice-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.upcoming-invoice-item:last-child {
+  border-bottom: none;
+}
+
+.upcoming-invoice-item__num {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.upcoming-invoice-item__due {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.upcoming-invoice-item__amount {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Staff Occupancy Hero Panel ---- */
+.occupancy-panel {
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: var(--space-8);
+  align-items: center;
+  margin-bottom: var(--space-6);
+}
+
+.occupancy-gauge-col {
+  padding-right: var(--space-6);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.occupancy-gauge-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.occupancy-gauge-head__label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.occupancy-gauge-head__sub {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.occupancy-gauge {
+  position: relative;
+  width: 100%;
+  max-width: 220px;
+  margin: 0 auto;
+}
+
+.occupancy-gauge svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.occupancy-gauge__track {
+  fill: none;
+  stroke: var(--border-input);
+  stroke-width: 10;
+  stroke-linecap: round;
+}
+
+.occupancy-gauge__fill {
+  fill: none;
+  stroke: var(--gold-primary);
+  stroke-width: 10;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 8px rgba(229, 190, 77, 0.35));
+}
+
+.occupancy-gauge__tick {
+  stroke: rgba(229, 190, 77, 0.35);
+  stroke-width: 1.5;
+}
+
+.occupancy-gauge__value {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 12px;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 2.15rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--gold-primary);
+}
+
+.occupancy-gauge__value--na {
+  color: var(--text-muted);
+  font-size: 1.6rem;
+}
+
+/* 4-column metric sub-grid */
+.occupancy-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-5) var(--space-6);
+}
+
+.occ-metric {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.occ-metric--bottom {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.occ-metric__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  margin-bottom: var(--space-2);
+}
+
+.occ-metric__label--danger {
+  color: var(--status-danger-text);
+}
+
+.occ-metric__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-danger-text);
+}
+
+.occ-metric__value {
+  display: block;
+  font-size: 1.35rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.occ-metric__value--danger {
+  color: var(--status-danger-text);
+}
+
+/* ---- Staff Finance Card Header ---- */
+.finance-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.finance-card-head__bal-label {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.finance-card-head__bal-value {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.85rem;
+  line-height: 1.1;
+  color: var(--gold-primary);
+  text-align: right;
+}
+
+/* ---- Bottom Shared Section: Favourites & Recent Messages ---- */
+.dash-bottom {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-8);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.dash-bottom__col {
+  min-width: 0;
+}
+
+.dash-bottom__col--messages {
+  padding-left: var(--space-8);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.dash-bottom__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.dash-bottom__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  color: var(--text-primary);
+}
+
+.fav-list {
+  list-style: none;
+  margin: 0 0 var(--space-5);
+  padding: 0;
+}
+
+.fav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.fav-item__link {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.fav-item__link:hover {
+  color: var(--gold-primary);
+}
+
+.fav-item__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fav-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.fav-btn:hover {
+  color: var(--gold-primary);
+  background: var(--bg-surface-hover);
+}
+
+.fav-add-form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.fav-add-form select {
+  flex: 1 1 auto;
+}
+
+.msg-feed {
+  list-style: none;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+}
+
+.msg-feed__item {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.msg-feed__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.msg-feed__subject {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.msg-feed__subject--read {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.msg-feed__time {
+  font-size: var(--text-xs);
+  color: var(--gold-muted);
+  white-space: nowrap;
+}
+
+.msg-feed__meta {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.dash-view-all {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--gold-primary);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* ---- Responsive ---- */
+@media (max-width: 1120px) {
+  .occupancy-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .occupancy-gauge-col {
+    padding-right: 0;
+    padding-bottom: var(--space-5);
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+}
+
+@media (max-width: 1023px) {
+  .dash-grid-2,
+  .dash-grid-2--even,
+  .dash-bottom {
+    grid-template-columns: 1fr;
+  }
+
+  .dash-bottom__col--messages {
+    padding-left: 0;
+    padding-top: var(--space-6);
+    border-left: none;
+    border-top: 1px solid var(--border-subtle);
+  }
+}
+
+@media (max-width: 639px) {
+  .student-summary__body {
+    grid-template-columns: 1fr;
+  }
+
+  .student-summary__photo {
+    max-width: 180px;
+  }
+
+  .occupancy-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .occ-metric--bottom {
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+}
