@@ -1,0 +1,109 @@
+{% load static %}
+
+<header class="dash-header">
+  <h1 class="dash-header__title">Welcome back, {{ user.first_name|default:user.email }}</h1>
+  <span class="dash-header__date">{{ dashboard_date|date:"j M Y" }}</span>
+</header>
+
+<div class="dash-grid-2">
+  {# Left Gold Card: My Accommodation Summary #}
+  <section class="card card--gold student-summary" aria-labelledby="student-summary-heading">
+    <div>
+      <div class="card__header">
+        <h2 id="student-summary-heading" class="card__title">My Accommodation Summary</h2>
+        {% if student_kpis.active_booking %}
+          {% include "includes/status_badge.html" with label=student_kpis.active_booking.get_status_display tone="gold" %}
+        {% elif student_kpis.latest_application %}
+          {% include "includes/status_badge.html" with label=student_kpis.latest_application.get_status_display tone="slate" %}
+        {% endif %}
+      </div>
+
+      <div class="student-summary__body">
+        <img
+          class="student-summary__photo"
+          src="{% static 'img/room-placeholder.jpg' %}"
+          alt="Parlour student accommodation room"
+          width="165"
+          height="190"
+        >
+        <div>
+          {% if student_kpis.active_booking %}
+            <h3 class="student-summary__title">{{ student_kpis.active_booking.accommodation }}</h3>
+            <p class="student-summary__period">
+              Tenancy period: {{ student_kpis.active_booking.start_date|date:"j M Y" }} &ndash; {{ student_kpis.active_booking.end_date|date:"j M Y" }}
+            </p>
+            <span class="student-summary__status-line">
+              <span class="student-summary__dot" aria-hidden="true"></span>
+              <span>{{ student_kpis.active_booking.get_status_display }} residence record</span>
+            </span>
+          {% else %}
+            <h3 class="student-summary__title">No active room booking yet</h3>
+            <p class="student-summary__period">
+              {% if student_kpis.latest_application %}
+                Your application is currently <strong>{{ student_kpis.latest_application.get_status_display }}</strong>.
+              {% else %}
+                Submit an accommodation application to receive a room offer for your term.
+              {% endif %}
+            </p>
+            {% if not student_kpis.latest_application %}
+              <a class="btn btn--primary btn--sm" href="{% url 'students:application_create' %}">Start application</a>
+            {% endif %}
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="student-summary__footer">
+      <div>
+        <span class="text-muted">Latest application:</span>
+        {% if student_kpis.latest_application %}
+          <strong class="text-gold" style="margin-left:6px;">{{ student_kpis.latest_application.get_status_display }}</strong>
+        {% else %}
+          <span class="text-secondary" style="margin-left:6px;">None yet</span>
+        {% endif %}
+      </div>
+      {% if student_kpis.latest_application %}
+        <a class="student-summary__link" href="{% url 'students:application_detail' student_kpis.latest_application.pk %}">View application</a>
+      {% elif student_kpis.active_booking %}
+        <a class="student-summary__link" href="{% url 'bookings:booking_detail' student_kpis.active_booking.pk %}">View booking</a>
+      {% else %}
+        <a class="student-summary__link" href="{% url 'students:application_create' %}">Create application</a>
+      {% endif %}
+    </div>
+  </section>
+
+  {# Right Gold Card: Balance, Maintenance Count & Upcoming Due Invoices #}
+  <section class="card card--gold" aria-label="Invoices and maintenance summary">
+    <div class="dash-stat-row">
+      <span class="dash-stat-row__label">Outstanding balance</span>
+      <span class="dash-stat-row__value--hero">&pound;{{ student_kpis.student_balance|floatformat:2 }}</span>
+    </div>
+    <div class="dash-stat-row">
+      <span class="dash-stat-row__label">Ongoing maintenance requests</span>
+      <span class="dash-stat-row__value">{{ student_kpis.ongoing_requests_count }}</span>
+    </div>
+
+    <div class="upcoming-invoices">
+      <h3 class="upcoming-invoices__heading">Upcoming Due Invoices</h3>
+      {% if student_kpis.upcoming_invoices %}
+        {% for item in student_kpis.upcoming_invoices %}
+          <div class="upcoming-invoice-item">
+            <div>
+              <span class="upcoming-invoice-item__num">{{ item.invoice.invoice_number }}</span>
+              <span class="upcoming-invoice-item__due">due {{ item.invoice.due_date|date:"j M Y" }}</span>
+            </div>
+            <span class="upcoming-invoice-item__amount">&pound;{{ item.balance|floatformat:2 }}</span>
+          </div>
+        {% endfor %}
+      {% else %}
+        <p class="text-sm text-muted mb-0">No upcoming due invoices right now.</p>
+      {% endif %}
+    </div>
+
+    <div class="text-right mt-6">
+      <a class="btn btn--primary" href="{% url 'finance:my_invoices' %}">View invoices</a>
+    </div>
+  </section>
+</div>
+
+{% include "includes/dashboard_bottom_row.html" %}

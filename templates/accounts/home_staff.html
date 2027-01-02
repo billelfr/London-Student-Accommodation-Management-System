@@ -1,0 +1,133 @@
+<header class="dash-header">
+  <h1 class="dash-header__title">Operations Overview</h1>
+  <span class="dash-header__date">{{ dashboard_date|date:"j M Y" }}</span>
+</header>
+
+{% if residence_kpis %}
+  <section class="card card--gold occupancy-panel" aria-label="Occupancy and residence overview">
+    <div class="occupancy-gauge-col">
+      <div class="occupancy-gauge-head">
+        <span class="occupancy-gauge-head__label">Occupancy Rate</span>
+        <span class="occupancy-gauge-head__sub">
+          {{ residence_kpis.occupied_rooms }} / {{ residence_kpis.lettable_rooms }} lettable rooms
+        </span>
+      </div>
+
+      <div class="occupancy-gauge" role="img" aria-label="Occupancy rate {% if residence_kpis.occupancy_rate is None %}not available{% else %}{{ residence_kpis.occupancy_rate }} percent{% endif %}">
+        <svg viewBox="0 0 180 105" aria-hidden="true">
+          {# Subtle dial ticks #}
+          <line class="occupancy-gauge__tick" x1="18" y1="90" x2="26" y2="90"></line>
+          <line class="occupancy-gauge__tick" x1="90" y1="18" x2="90" y2="26"></line>
+          <line class="occupancy-gauge__tick" x1="162" y1="90" x2="154" y2="90"></line>
+          {# Track semicircle #}
+          <path class="occupancy-gauge__track" d="M 18 90 A 72 72 0 0 1 162 90" pathLength="100"></path>
+          {% if residence_kpis.occupancy_rate is not None and residence_kpis.occupancy_rate > 0 %}
+            <path
+              class="occupancy-gauge__fill"
+              d="M 18 90 A 72 72 0 0 1 162 90"
+              pathLength="100"
+              stroke-dasharray="{{ residence_kpis.occupancy_rate }} 100"
+            ></path>
+          {% endif %}
+        </svg>
+        {% if residence_kpis.occupancy_rate is None %}
+          <span class="occupancy-gauge__value occupancy-gauge__value--na">n/a</span>
+        {% else %}
+          <span class="occupancy-gauge__value">{{ residence_kpis.occupancy_rate }}%</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="occupancy-metrics">
+      <div class="occ-metric">
+        <span class="occ-metric__label">Available rooms</span>
+        <span class="occ-metric__value">{{ residence_kpis.available_rooms }}</span>
+      </div>
+      <div class="occ-metric">
+        <span class="occ-metric__label">Maintenance / Unavailable</span>
+        <span class="occ-metric__value">{{ residence_kpis.unavailable_rooms }}</span>
+      </div>
+      <div class="occ-metric">
+        <span class="occ-metric__label">Arrivals (7d)</span>
+        <span class="occ-metric__value">{{ residence_kpis.scheduled_arrivals }}</span>
+      </div>
+      <div class="occ-metric">
+        <span class="occ-metric__label">Departures (7d)</span>
+        <span class="occ-metric__value">{{ residence_kpis.scheduled_departures }}</span>
+      </div>
+      <div class="occ-metric occ-metric--bottom">
+        <span class="occ-metric__label">
+          {% if residence_kpis.open_incidents %}<span class="occ-metric__dot" aria-hidden="true"></span>{% endif %}
+          Open incidents
+        </span>
+        <span class="occ-metric__value">{{ residence_kpis.open_incidents }}</span>
+      </div>
+      <div class="occ-metric occ-metric--bottom">
+        <span class="occ-metric__label {% if residence_kpis.overdue_maintenance %}occ-metric__label--danger{% endif %}">Overdue jobs</span>
+        <span class="occ-metric__value {% if residence_kpis.overdue_maintenance %}occ-metric__value--danger{% endif %}">{{ residence_kpis.overdue_maintenance }}</span>
+      </div>
+      <div class="occ-metric occ-metric--bottom">
+        <span class="occ-metric__label">Open complaints</span>
+        <span class="occ-metric__value">{{ residence_kpis.open_complaints }}</span>
+      </div>
+    </div>
+  </section>
+{% endif %}
+
+{% if officer_kpis or finance_kpis %}
+  <div class="dash-grid-2 dash-grid-2--even">
+    {% if officer_kpis %}
+      <section class="card" aria-labelledby="apps-overview-heading">
+        <div class="card__header">
+          <h2 id="apps-overview-heading" class="card__title">Applications &amp; Bookings</h2>
+        </div>
+        <div class="dash-stat-row">
+          <span class="dash-stat-row__label">New applications (submitted)</span>
+          <span class="dash-stat-row__value dash-stat-row__value--gold">{{ officer_kpis.new_applications }}</span>
+        </div>
+        <div class="dash-stat-row">
+          <span class="dash-stat-row__label">Incomplete files</span>
+          <span class="dash-stat-row__value">{{ officer_kpis.incomplete_files }}</span>
+        </div>
+        <div class="dash-stat-row">
+          <span class="dash-stat-row__label">Awaiting decision (under review)</span>
+          <span class="dash-stat-row__value">{{ officer_kpis.awaiting_decision }}</span>
+        </div>
+        <div class="dash-stat-row" style="border-bottom:none;">
+          <span class="dash-stat-row__label">Bookings awaiting confirmation</span>
+          <span class="dash-stat-row__value">{{ officer_kpis.bookings_to_confirm }}</span>
+        </div>
+      </section>
+    {% endif %}
+
+    {% if finance_kpis %}
+      <section class="card" aria-labelledby="finance-overview-heading">
+        <div class="finance-card-head">
+          <h2 id="finance-overview-heading" class="card__title">Finance Overview</h2>
+          <div>
+            <span class="finance-card-head__bal-label">Total outstanding balance</span>
+            <span class="finance-card-head__bal-value">&pound;{{ finance_kpis.total_outstanding_balance|floatformat:2 }}</span>
+          </div>
+        </div>
+        <div class="dash-stat-row">
+          <span class="dash-stat-row__label">Payments received this month</span>
+          <span class="dash-stat-row__value">{{ finance_kpis.payments_received_count }} (&pound;{{ finance_kpis.payments_received_total|floatformat:2 }})</span>
+        </div>
+        <div class="dash-stat-row">
+          <span class="dash-stat-row__label">Upcoming due (14 days)</span>
+          <span class="dash-stat-row__value">{{ finance_kpis.upcoming_due_count }}</span>
+        </div>
+        <div class="dash-stat-row">
+          <span class="dash-stat-row__label">Unpaid issued invoices</span>
+          <span class="dash-stat-row__value">{{ finance_kpis.unpaid_invoices_count }}</span>
+        </div>
+        <div class="dash-stat-row" style="border-bottom:none;">
+          <span class="dash-stat-row__label {% if finance_kpis.overdue_invoices_count %}text-danger{% endif %}">Overdue invoices</span>
+          <span class="dash-stat-row__value {% if finance_kpis.overdue_invoices_count %}dash-stat-row__value--danger{% endif %}">{{ finance_kpis.overdue_invoices_count }}</span>
+        </div>
+      </section>
+    {% endif %}
+  </div>
+{% endif %}
+
+{% include "includes/dashboard_bottom_row.html" %}
